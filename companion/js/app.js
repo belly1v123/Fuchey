@@ -167,7 +167,12 @@ async function connect(port = null) {
 // the code on Fuchey's screen + B1. Read-only for now: wallet address,
 // balance and status. Sending, setup and wardrobe still need USB.
 async function connectBle() {
-  if (state.info || $("btn-connect-ble").disabled) return;
+  log("— Bluetooth: opening the device list…");
+  if ($("btn-connect-ble").disabled) return;
+  if (state.info) {
+    showResult(false, "Fuchey is already connected with the USB cable. Press Disconnect first, then connect with Bluetooth.");
+    return;
+  }
   $("btn-connect-ble").disabled = true;
   $("result").classList.add("hidden");
   connectCancelled = false;
@@ -186,7 +191,14 @@ async function connectBle() {
       "Sending, Wi-Fi setup and the wardrobe still need the USB cable for now.");
     await refreshBalances();
   } catch (e) {
-    if (e?.name === "NotFoundError") { /* list closed */ }
+    log(`— Bluetooth error: ${e?.name || ""} ${e?.message || e}`);
+    if (e?.name === "NotFoundError" && /adapter|radio|not available/i.test(e?.message || "")) {
+      showResult(false, "This computer's Bluetooth is off or missing. Turn Bluetooth on in Windows settings, then try again.");
+    } else if (e?.name === "NotFoundError") {
+      showResult(false, "No Fuchey picked. If Fuchey wasn't in the list: on Fuchey open Menu › Bluetooth, check it says ON, choose Pair phone, then try again.");
+    } else if (e?.name === "SecurityError" || e?.name === "NotAllowedError") {
+      showResult(false, "Chrome blocked Bluetooth for this page. Open the page at http://localhost:8765 in Chrome or Edge and try again.");
+    }
     else if (connectCancelled) log("— Bluetooth connect cancelled");
     else if (e?.code === "pairing_failed") {
       showResult(false, "Pairing didn't finish. On Fuchey open Menu › Bluetooth › Pair phone, then try again.");
