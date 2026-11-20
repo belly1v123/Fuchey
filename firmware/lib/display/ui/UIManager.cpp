@@ -2803,7 +2803,7 @@ void UIManager::render_ble() {
     }
     if (sub[0]) m_display.draw_text_centered(78, sub, Display::FontSize::SMALL, sub_color);
 
-    char rows[3][20];
+    char rows[3][32];
     snprintf(rows[0], sizeof(rows[0]), "Bluetooth: %s", blelink_is_started() ? "ON" : "OFF");
     if (secs > 0) {
         snprintf(rows[1], sizeof(rows[1]), "Pair mode %lu:%02lu",
