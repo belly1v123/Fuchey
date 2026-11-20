@@ -43,6 +43,7 @@
 #include "../../wallet/WalletCore.hpp"
 #include "blehid_remote.h"
 #include "blelink.h"
+#include "nvs.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -52,6 +53,12 @@ extern "C" {
 }
 
 namespace Fuchey {
+
+namespace {
+// Media Remote Bluetooth switch (defined next to the remote code below).
+bool hid_bt_saved_on();
+void hid_bt_save(bool on);
+} // namespace
 
 static constexpr const char* TAG = "UIManager";
 
@@ -154,17 +161,7 @@ void UIManager::set_screen(UIScreen screen) {
     // Stop BLE HID when leaving its screen (stop-on-exit: frees BT RAM,
     // avoids WiFi contention). Entering MENU_MAIN/HOME via go_back() lands here.
     if (m_current_screen == UIScreen::HID_REMOTE && screen != UIScreen::HID_REMOTE) {
-        m_hid_repeating = false; // no repeat stream survives screen change
-        if (m_hid_started) {
-            blehid_end();
-            m_hid_started = false;
-        }
-        m_hid_connected = false;
-        // Give the Bluetooth stack back to the companion-app link.
-        if (m_ble_paused_for_hid) {
-            m_ble_paused_for_hid = false;
-            if (!blelink_begin()) ESP_LOGE(TAG, "[BLE] app link failed to restart");
-        }
+        hid_bt_stop(); // also gives the Bluetooth stack back to the app link
     }
     if (m_current_screen == UIScreen::BLE_LINK && screen != UIScreen::BLE_LINK) {
         blelink_close_pairing();   // pair mode only while this screen is open
@@ -179,20 +176,14 @@ void UIManager::set_screen(UIScreen screen) {
         (void)blelink_take_pair_result();   // forget stale outcomes
     }
     if (screen == UIScreen::HID_REMOTE) {
-        m_hid_index = 0;
         m_hid_connected = blehid_is_connected();
-        // One Bluetooth stack: the app link pauses while Media Remote is open.
-        if (!m_hid_started && blelink_is_started()) {
-            blelink_end();
-            m_ble_paused_for_hid = true;
-        }
-        if (!m_hid_started) {
-            m_hid_started = blehid_begin();
-            if (!m_hid_started) {
-                ESP_LOGE(TAG, "[HID] BT init failed — staying on menu");
-                set_screen(UIScreen::MENU_MAIN);
-                return;
-            }
+        m_hid_on = hid_bt_saved_on();
+        // Bluetooth off: open on the switch row so one B2 turns it on.
+        m_hid_index = m_hid_on ? 0 : 3;
+        if (m_hid_on && !hid_bt_start()) {
+            ESP_LOGE(TAG, "[HID] BT init failed — showing Bluetooth OFF");
+            m_hid_on = false;
+            m_hid_index = 3;
         }
     }
     if (screen == UIScreen::MENU_MAIN) {
@@ -1717,7 +1708,58 @@ constexpr uint32_t HID_REPEAT_START_MS = 400;
 constexpr uint32_t HID_REPEAT_RATE_MS = 120;
 // Badge-style focus fill (bright HID blue, cf. badge-hackgdl-2025 HID screen).
 constexpr Color HID_FOCUS_BLUE = 0x033F;
+constexpr uint8_t HID_ROWS = 4;   // Vol Up, Vol Down, Play/Pause, Bluetooth switch
+constexpr uint8_t HID_BT_ROW = 3;
+
+// Media Remote Bluetooth switch, remembered across restarts (default ON,
+// which is how the remote always behaved before the switch existed).
+bool hid_bt_saved_on() {
+    nvs_handle_t h;
+    uint8_t on = 1;
+    if (nvs_open("fuchey_ble", NVS_READONLY, &h) == ESP_OK) {
+        (void)nvs_get_u8(h, "hid_on", &on);
+        nvs_close(h);
+    }
+    return on != 0;
+}
+
+void hid_bt_save(bool on) {
+    nvs_handle_t h;
+    if (nvs_open("fuchey_ble", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_u8(h, "hid_on", on ? 1 : 0);
+    nvs_commit(h);
+    nvs_close(h);
+}
 } // namespace
+
+// Start the Media Remote's Bluetooth. One Bluetooth stack: the app link
+// pauses while the remote is on and comes back when it goes off.
+bool UIManager::hid_bt_start() {
+    if (m_hid_started) return true;
+    if (blelink_is_started()) {
+        blelink_end();
+        m_ble_paused_for_hid = true;
+    }
+    m_hid_started = blehid_begin();
+    if (!m_hid_started && m_ble_paused_for_hid) {
+        m_ble_paused_for_hid = false;
+        if (!blelink_begin()) ESP_LOGE(TAG, "[BLE] app link failed to restart");
+    }
+    return m_hid_started;
+}
+
+void UIManager::hid_bt_stop() {
+    m_hid_repeating = false; // no repeat stream survives Bluetooth going off
+    if (m_hid_started) {
+        blehid_end();
+        m_hid_started = false;
+    }
+    m_hid_connected = false;
+    if (m_ble_paused_for_hid) {
+        m_ble_paused_for_hid = false;
+        if (!blelink_begin()) ESP_LOGE(TAG, "[BLE] app link failed to restart");
+    }
+}
 
 // One press+release pair for a control row (badge sends true then false).
 void UIManager::hid_send_row(uint8_t row) {
@@ -1770,15 +1812,32 @@ void UIManager::handle_hid_button(const ButtonState& btn) {
     }
     if (btn.id == ButtonId::B3_PREV) {
         m_hid_repeating = false;
-        m_hid_index = static_cast<uint8_t>((m_hid_index + 3 - 1) % 3);
+        m_hid_index = static_cast<uint8_t>((m_hid_index + HID_ROWS - 1) % HID_ROWS);
         request_redraw();
         return;
     }
     if (btn.id == ButtonId::B4_NEXT) {
         m_hid_repeating = false;
-        m_hid_index = static_cast<uint8_t>((m_hid_index + 1) % 3);
+        m_hid_index = static_cast<uint8_t>((m_hid_index + 1) % HID_ROWS);
         request_redraw();
         return;
+    }
+    if (btn.id == ButtonId::B2_MENU_SELECT && m_hid_index == HID_BT_ROW) {
+        m_hid_repeating = false;
+        if (m_hid_on) {
+            hid_bt_stop();
+            m_hid_on = false;
+        } else {
+            m_hid_on = hid_bt_start();
+            if (!m_hid_on) ESP_LOGE(TAG, "[HID] BT init failed");
+        }
+        hid_bt_save(m_hid_on);
+        ESP_LOGI(TAG, "[HID] Bluetooth %s", m_hid_on ? "ON" : "OFF");
+        request_redraw();
+        return;
+    }
+    if (btn.id == ButtonId::B2_MENU_SELECT && !m_hid_on) {
+        return; // media keys do nothing while Bluetooth is off
     }
     if (btn.id == ButtonId::B2_MENU_SELECT) {
         hid_send_row(m_hid_index); // tap = single step (unchanged)
@@ -1798,7 +1857,7 @@ void UIManager::handle_hid_button(const ButtonState& btn) {
 // with primitives (triangle + twin bars).
 void UIManager::render_hid() {
     static constexpr const char* kRows[3] = {"Vol Up", "Vol Down", "Play/Pause"};
-    static constexpr int kBoxX = 16, kBoxW = Display::WIDTH - 32, kBoxH = 30;
+    static constexpr int kBoxX = 16, kBoxW = Display::WIDTH - 32, kBoxH = 28;
     static constexpr int kIconX = 28, kIconW = 20, kIconH = 16;
     static constexpr int kTextX = 56;
     char name[24]{};
@@ -1814,15 +1873,15 @@ void UIManager::render_hid() {
     // Status dot + text centered as one unit (SMALL = 6px/char).
     const bool connected = blehid_is_connected();
     m_hid_connected = connected;
-    const char* st = connected ? "Connected" : "Waiting for pair...";
-    const Color st_color = connected ? Colors::GREEN : TFT_ORANGE;
+    const char* st = !m_hid_on ? "Bluetooth off" : connected ? "Connected" : "Waiting for pair...";
+    const Color st_color = !m_hid_on ? TFT_GRAY : connected ? Colors::GREEN : TFT_ORANGE;
     const int st_w = 7 + 4 + static_cast<int>(strlen(st)) * 6;
     const int st_x = (Display::WIDTH - st_w) / 2;
     m_display.draw_bitmap(st_x, 62, 7, 7, HidIconDot, st_color);
     m_display.draw_text(st_x + 11, 62, st, Display::FontSize::SMALL, st_color);
 
     for (int i = 0; i < 3; ++i) {
-        const int y = 96 + i * 32;
+        const int y = 82 + i * 30;
         const bool focused = (m_hid_index == i);
         if (focused) {
             m_display.fill_rect(kBoxX, y - 5, kBoxW, kBoxH, HID_FOCUS_BLUE);
@@ -1833,6 +1892,7 @@ void UIManager::render_hid() {
         if (!focused) {
             icon = (i == 1) ? TFT_CYAN : (i == 2) ? Colors::YELLOW : Colors::WHITE;
         }
+        if (!m_hid_on && !focused) icon = TFT_GRAY;   // keys are idle while off
         const int iy = y + (kBoxH - 10 - kIconH) / 2 + 2;
         if (i == 0) {
             m_display.draw_bitmap(kIconX, iy, kIconW, kIconH, HidIconVolUp, icon);
@@ -1846,7 +1906,20 @@ void UIManager::render_hid() {
             m_display.fill_rect(kIconX + 17, iy, 3, kIconH, icon);
         }
         m_display.draw_text(kTextX, y, kRows[i], Display::FontSize::MEDIUM,
-                            focused ? Colors::WHITE : TFT_SILVER);
+                            focused ? Colors::WHITE : (m_hid_on ? TFT_SILVER : TFT_GRAY));
+    }
+    {
+        // Row 4: Bluetooth switch for the remote.
+        const int y = 82 + 3 * 30;
+        const bool focused = (m_hid_index == HID_BT_ROW);
+        if (focused) {
+            m_display.fill_rect(kBoxX, y - 5, kBoxW, kBoxH, HID_FOCUS_BLUE);
+        }
+        m_display.draw_text(kIconX, y + 2, "BT", Display::FontSize::SMALL,
+                            focused ? Colors::WHITE : TFT_CYAN);
+        m_display.draw_text(kTextX, y, m_hid_on ? "Bluetooth: ON" : "Bluetooth: OFF",
+                            Display::FontSize::MEDIUM,
+                            focused ? Colors::WHITE : (m_hid_on ? Colors::GREEN : TFT_ORANGE));
     }
 
     m_display.draw_hline(0, 214, Display::WIDTH, TFT_GRAY);

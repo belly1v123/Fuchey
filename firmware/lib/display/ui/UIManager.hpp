@@ -191,6 +191,8 @@ private:
     bool m_hid_started{false};
     bool m_hid_connected{false};
     uint8_t m_hid_index{0};
+    // Media Remote Bluetooth switch (row 4 on its screen, remembered in NVS).
+    bool m_hid_on{true};
     // Hold-B2-to-repeat state (PRESS arms, RELEASE disarms; see hid_tick).
     bool m_hid_repeating{false};
     uint8_t m_hid_repeat_row{0};
@@ -280,6 +282,8 @@ private:
     void handle_hid_button(const ButtonState& btn);
     void hid_send_row(uint8_t row);
     void hid_tick(uint32_t now_ms);
+    bool hid_bt_start();
+    void hid_bt_stop();
     void render_ble();
     void handle_ble_button(const ButtonState& btn);
     void ble_tick(uint32_t now_ms);
