@@ -192,7 +192,10 @@ async function connectBle() {
     await refreshBalances();
   } catch (e) {
     log(`— Bluetooth error: ${e?.name || ""} ${e?.message || e}`);
-    if (e?.name === "NotFoundError" && /adapter|radio|not available/i.test(e?.message || "")) {
+    if (/globally disabled|blocked|not allowed/i.test(e?.message || "")) {
+      showResult(false, "This browser has Bluetooth for websites switched off (Brave does this by default). " +
+        "Use Chrome or Edge, or in Brave open brave://flags, turn on \"Web Bluetooth API\", and restart Brave.");
+    } else if (e?.name === "NotFoundError" && /adapter|radio|not available/i.test(e?.message || "")) {
       showResult(false, "This computer's Bluetooth is off or missing. Turn Bluetooth on in Windows settings, then try again.");
     } else if (e?.name === "NotFoundError") {
       showResult(false, "No Fuchey picked. If Fuchey wasn't in the list: on Fuchey open Menu › Bluetooth, check it says ON, choose Pair phone, then try again.");
