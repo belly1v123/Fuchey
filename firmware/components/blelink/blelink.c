@@ -126,7 +126,7 @@ static esp_ble_adv_params_t s_adv_params = {
     .adv_int_min = 0x00A0,    // 100 ms (gentle on Wi-Fi coexistence)
     .adv_int_max = 0x00F0,    // 150 ms
     .adv_type = ADV_TYPE_IND,
-    .own_addr_type = BLE_ADDR_TYPE_RANDOM,   // private (changing) address
+    .own_addr_type = BLE_ADDR_TYPE_RPA_PUBLIC,   // private (changing) address made by the controller
     .channel_map = ADV_CHNL_ALL,
     .adv_filter_policy = ADV_FILTER_ALLOW_SCAN_ANY_CON_ANY,
 };
@@ -309,7 +309,16 @@ static void gap_cb(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) 
         break;
     case ESP_GAP_BLE_ADV_START_COMPLETE_EVT:
         if (param->adv_start_cmpl.status != ESP_BT_STATUS_SUCCESS) {
-            ESP_LOGE(TAG, "advertising failed to start (%d)", param->adv_start_cmpl.status);
+            if (s_adv_params.own_addr_type != BLE_ADDR_TYPE_PUBLIC) {
+                // Private address not ready: advertise with the fixed one so
+                // the phone can still find Fuchey (pairing is still required).
+                ESP_LOGW(TAG, "private address not ready (%d), using the fixed one",
+                         param->adv_start_cmpl.status);
+                s_adv_params.own_addr_type = BLE_ADDR_TYPE_PUBLIC;
+                start_advertising();
+            } else {
+                ESP_LOGE(TAG, "advertising failed to start (%d)", param->adv_start_cmpl.status);
+            }
         } else {
             ESP_LOGI(TAG, "advertising as %s", s_name);
         }
@@ -690,7 +699,7 @@ bool blelink_begin(void) {
     s_pair_until_us = 0;
     s_pair_pending = false;
     s_pair_active = false;
-    s_adv_params.own_addr_type = BLE_ADDR_TYPE_RANDOM;
+    s_adv_params.own_addr_type = BLE_ADDR_TYPE_RPA_PUBLIC;
     s_stopping = false;
     s_started = true;
 
