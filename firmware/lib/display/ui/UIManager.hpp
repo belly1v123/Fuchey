@@ -251,6 +251,7 @@ private:
     void render_recovery();
     void render_network_confirm();
     void render_restore_confirm();
+    void render_wifi_confirm();
     // Create-wallet session (shared with UsbProtocol).
     WalletCreateSession* m_create{nullptr};
     uint32_t    m_create_result_ms{0};

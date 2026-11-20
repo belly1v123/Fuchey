@@ -38,6 +38,7 @@ const rpc = () => new Rpc(settings.get(state.network));
 
 // ── error text ────────────────────────────────────────────
 const DEVICE_ERRORS = {
+  usb_only: "This needs the USB cable. Plug Fuchey in and connect with USB, then try again.",
   rejected: "You rejected it on Fuchey. Nothing was signed or sent.",
   cancelled: "Request cancelled. Nothing was signed or sent.",
   timeout: "No answer on Fuchey within 30 s, so the request expired. Nothing was signed — press Send to try again.",
@@ -181,14 +182,13 @@ async function connectBle() {
     log("— Bluetooth link ready, saying hello…");
     const info = await device.hello(15000);
     if (info.proto !== 1) throw new Error(`Unsupported protocol v${info.proto}; update the page or firmware.`);
-    info.caps = [];                 // over Bluetooth: read-only features only (test build)
+    // Fuchey decides what works over Bluetooth (its caps): everything except
+    // creating or restoring a wallet, which needs the USB cable.
     state.info = info;
     state.network = info.network;
     renderConnected();
-    $("act-send").classList.add("hidden");
-    $("send").classList.add("hidden");
-    showResult(true, "Connected with Bluetooth (test). You can see your wallet and balance. " +
-      "Sending, Wi-Fi setup and the wardrobe still need the USB cable for now.");
+    showResult(true, "Connected with Bluetooth. Sending and network changes still need B1 on Fuchey. " +
+      "Creating or restoring a wallet needs the USB cable.");
     await refreshBalances();
   } catch (e) {
     log(`— Bluetooth error: ${e?.name || ""} ${e?.message || e}`);
@@ -605,7 +605,11 @@ async function onWifiSubmit(ev) {
   const btn = $("btn-wifi");
   btn.disabled = true;
   try {
-    await device.setWifi(ssid, pass);
+    await device.setWifi(ssid, pass, (evt) => {
+      if (evt.event === "awaiting_confirmation") {
+        setMsg("wifi-msg", `Check Fuchey shows "${ssid}", then press B1 on Fuchey to join.`, true);
+      }
+    });
     $("wifi-pass").value = "";   // don't keep the secret in the page
     log(`— WiFi: sent "${ssid}" to Fuchey, waiting for it to join…`);
     setMsg("wifi-msg", `Connecting to "${ssid}"…`, true);

@@ -123,6 +123,14 @@ private:
         UsbProtocol*         self;
         uint32_t             id;
         std::vector<uint8_t> message;
+        bool                 ble{false};   // asked over Bluetooth: reply there
+    };
+    // Wi-Fi asked for over Bluetooth, waiting for B1 (wiped after use).
+    struct WifiJob {
+        UsbProtocol* self{nullptr};
+        uint32_t     id{0};
+        char         ssid[33]{};
+        char         pass[64]{};
     };
 
     WalletCore&       m_core;
@@ -145,6 +153,12 @@ private:
     // Task currently answering a Bluetooth request (replies from that task
     // go to Bluetooth; replies from any other task, e.g. workers, to USB).
     static volatile TaskHandle_t s_ble_task;
+    // Worker task (signing, network switch, Wi-Fi) serving a Bluetooth
+    // request. Only one runs at a time (m_busy), so one handle is enough.
+    static volatile TaskHandle_t s_ble_worker;
+    static bool on_ble();                  // is this task answering Bluetooth?
+    static void bind_worker(bool ble);     // call first thing in a worker
+    static void unbind_worker();           // call before the worker exits
 
     void cmd_hello(uint32_t id);
     void cmd_get_pubkey(uint32_t id);
@@ -166,6 +180,7 @@ private:
     void cleanup_finished_sessions();
     void cmd_set_network(uint32_t id, cJSON* req);
     static void network_worker(void* arg);
+    static void wifi_worker(void* arg);
     void cmd_wallet_create_start(uint32_t id, cJSON* req);
     void cmd_wallet_create_state(uint32_t id);
     void cmd_wallet_create_tap(uint32_t id, cJSON* req);

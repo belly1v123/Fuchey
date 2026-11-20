@@ -66,6 +66,7 @@ enum class ConfirmKind : uint8_t {
     EXPORT_KEY = 1,  // Debug: print the private key to the serial log
     NETWORK_SWITCH = 2,  // Companion app asks to switch devnet/mainnet (mainnet = target)
     RESTORE_WALLET = 3,  // Save a wallet restored via the grid (recipient = its address)
+    WIFI_CHANGE    = 4,  // Join a Wi-Fi network asked for over Bluetooth (recipient = SSID)
 };
 
 struct TxSummary {

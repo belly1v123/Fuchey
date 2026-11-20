@@ -327,8 +327,10 @@ export class FucheyDevice extends EventTarget {
   }
 
   /** The password goes to the device only; it is never returned or stored here. */
-  setWifi(ssid, password) {
-    return this.request("set_wifi", { ssid, password }, { timeoutMs: 8000 });
+  // Over Bluetooth Fuchey asks for B1 before joining, so allow time for that.
+  setWifi(ssid, password, onEvent) {
+    const timeoutMs = this.link === "ble" ? 45000 : 8000;
+    return this.request("set_wifi", { ssid, password }, { timeoutMs, onEvent });
   }
 
   setLocation(city, lat, lon) {

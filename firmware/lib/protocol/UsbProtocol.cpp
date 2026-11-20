@@ -30,6 +30,21 @@ static constexpr int      SIGN_WORKER_PRIO  = 4;
 
 UsbProtocol::BleSinkFn            UsbProtocol::s_ble_sink = nullptr;
 volatile TaskHandle_t UsbProtocol::s_ble_task = nullptr;
+volatile TaskHandle_t UsbProtocol::s_ble_worker = nullptr;
+
+bool UsbProtocol::on_ble() {
+    if (!s_ble_sink) return false;
+    const TaskHandle_t me = xTaskGetCurrentTaskHandle();
+    return me != nullptr && (me == s_ble_task || me == s_ble_worker);
+}
+
+void UsbProtocol::bind_worker(bool ble) {
+    if (ble) s_ble_worker = xTaskGetCurrentTaskHandle();
+}
+
+void UsbProtocol::unbind_worker() {
+    if (s_ble_worker == xTaskGetCurrentTaskHandle()) s_ble_worker = nullptr;
+}
 
 UsbProtocol::UsbProtocol(WalletCore& core, WalletManager& manager,
                          PriceService& price, IsMainnetFn is_mainnet,
@@ -39,13 +54,19 @@ UsbProtocol::UsbProtocol(WalletCore& core, WalletManager& manager,
     m_lock = xSemaphoreCreateMutex();
 }
 
-// Bluetooth P0 allowlist: read-only commands only. Signing, network switch,
-// Wi-Fi, uploads, wallet create/restore stay USB-only for now; key export,
-// reset and console commands are never reachable from Bluetooth at all
-// (Bluetooth bytes only ever reach this handler, never the console table).
+// Bluetooth allowlist (paired, encrypted link only). Money and network
+// changes still need B1 on Fuchey; joining a Wi-Fi network over Bluetooth
+// also needs B1. Wallet create / restore (recovery words) stay USB-only,
+// and key export, reset and console commands are never reachable from
+// Bluetooth at all (Bluetooth bytes only reach this handler, never the
+// console table).
 bool UsbProtocol::ble_allowed(const char* cmd) {
     static const char* const kAllowed[] = {
-        "hello", "get_pubkey", "get_status", "get_settings", "item_list", "char_list",
+        "hello", "get_pubkey", "get_status", "get_settings", "set_setting",
+        "sign_tx", "cancel", "show_address",
+        "wifi_scan", "set_wifi", "set_location", "set_network",
+        "item_begin", "item_chunk", "item_end", "item_list", "item_delete",
+        "char_begin", "char_chunk", "char_end", "char_list", "char_delete",
     };
     for (const char* a : kAllowed) {
         if (strcmp(cmd, a) == 0) return true;
@@ -80,7 +101,7 @@ void UsbProtocol::send(cJSON* obj) {
     if (!json) return;
     uint32_t crc = crc32(reinterpret_cast<const uint8_t*>(json), strlen(json));
     // Reply to a Bluetooth request: same line, sent over the Bluetooth link.
-    if (s_ble_sink && s_ble_task != nullptr && s_ble_task == xTaskGetCurrentTaskHandle()) {
+    if (on_ble()) {
         const size_t n = strlen(json) + 2 + 1 + 8 + 1;   // @@ json * CRC \n
         char* line = static_cast<char*>(malloc(n + 1));
         if (line) {
@@ -239,7 +260,7 @@ void UsbProtocol::cmd_hello(uint32_t id) {
     if (addr) cJSON_AddStringToObject(obj, "pubkey", addr->c_str());
     cJSON_AddBoolToObject(obj, "busy", m_busy.load());
     // Which link this reply travels on; over "ble" only read-only commands work.
-    cJSON_AddStringToObject(obj, "link", m_from == Transport::Ble ? "ble" : "usb");
+    cJSON_AddStringToObject(obj, "link", on_ble() ? "ble" : "usb");
     // Optional features, so the app can adapt to older firmware.
     cJSON* caps = cJSON_AddArrayToObject(obj, "caps");
     cJSON_AddItemToArray(caps, cJSON_CreateString("show_address"));
@@ -247,8 +268,11 @@ void UsbProtocol::cmd_hello(uint32_t id) {
     if (m_settings) {
         cJSON_AddItemToArray(caps, cJSON_CreateString("settings_v1"));
     }
-    if (m_rc) cJSON_AddItemToArray(caps, cJSON_CreateString("recovery_grid"));
-    if (m_create) cJSON_AddItemToArray(caps, cJSON_CreateString("wallet_create"));
+    // Recovery words never travel over Bluetooth: create/restore are USB-only.
+    const bool ble = on_ble();
+    if (m_rc && !ble) cJSON_AddItemToArray(caps, cJSON_CreateString("recovery_grid"));
+    if (m_create && !ble) cJSON_AddItemToArray(caps, cJSON_CreateString("wallet_create"));
+    if (ble) cJSON_AddItemToArray(caps, cJSON_CreateString("wifi_confirm"));
     if (m_settings) cJSON_AddItemToArray(caps, cJSON_CreateString("network_switch"));
     if (item_store().mounted()) {
         cJSON_AddItemToArray(caps, cJSON_CreateString("wardrobe_v1"));
@@ -357,11 +381,69 @@ void UsbProtocol::cmd_set_wifi(uint32_t id, cJSON* req) {
         send_error(id, "bad_request", "ssid 1-32 bytes, password 8-63 characters");
         return;
     }
+    if (m_from == Transport::Ble) {
+        // Over Bluetooth, Fuchey shows the network name and joins only
+        // after a physical B1 tap.
+        bool expected = false;
+        if (!m_busy.compare_exchange_strong(expected, true)) {
+            send_error(id, "busy", "another request is pending");
+            return;
+        }
+        auto* job = new WifiJob{};
+        job->self = this;
+        job->id = id;
+        memcpy(job->ssid, ssid, sl);
+        memcpy(job->pass, pass, pl);
+        if (xTaskCreate(wifi_worker, "ble_wifi_task", 6144, job, SIGN_WORKER_PRIO, nullptr) != pdPASS) {
+            memset(job->pass, 0, sizeof(job->pass));
+            delete job;
+            m_busy.store(false);
+            send_error(id, "failed", "out of memory");
+        }
+        return;
+    }
     if (!m_settings->set_wifi(ssid, pass)) {
         send_error(id, "failed", "could not save or start the connection");
         return;
     }
     send(reply(id, true));   // connection result: poll get_status
+}
+
+void UsbProtocol::wifi_worker(void* arg) {
+    auto* job = static_cast<WifiJob*>(arg);
+    UsbProtocol* self = job->self;
+    const uint32_t id = job->id;
+    bind_worker(true);
+    {
+        cJSON* evt = cJSON_CreateObject();
+        cJSON_AddNumberToObject(evt, "id", id);
+        cJSON_AddStringToObject(evt, "event", "awaiting_confirmation");
+        cJSON_AddNumberToObject(evt, "timeout_ms", WalletManager::CONFIRM_TIMEOUT_MS);
+        send(evt);
+    }
+    Events::TxSummary summary{};
+    summary.kind = Events::ConfirmKind::WIFI_CHANGE;
+    strncpy(summary.recipient, job->ssid, sizeof(summary.recipient) - 1);
+    const SignStatus st = self->m_manager.request_confirmation(summary,
+                                                               WalletManager::CONFIRM_TIMEOUT_MS);
+    if (st == SignStatus::APPROVED) {
+        if (self->m_settings->set_wifi(job->ssid, job->pass)) {
+            send(reply(id, true));   // connection result: poll get_status
+        } else {
+            send_error(id, "failed", "could not save or start the connection");
+        }
+    } else {
+        const char* code = st == SignStatus::REJECTED  ? "rejected"
+                         : st == SignStatus::CANCELLED ? "cancelled"
+                         : st == SignStatus::TIMED_OUT ? "timeout"
+                         : st == SignStatus::BUSY      ? "busy" : "failed";
+        send_error(id, code, "Wi-Fi not changed");
+    }
+    memset(job->pass, 0, sizeof(job->pass));   // don't leave the password in RAM
+    delete job;
+    unbind_worker();
+    self->m_busy.store(false);
+    vTaskDelete(nullptr);
 }
 
 void UsbProtocol::cmd_set_location(uint32_t id, cJSON* req) {
@@ -582,6 +664,7 @@ struct NetworkJob {
     UsbProtocol* self;
     uint32_t     id;
     bool         mainnet;
+    bool         ble;
 };
 }
 
@@ -604,7 +687,7 @@ void UsbProtocol::cmd_set_network(uint32_t id, cJSON* req) {
         send_error(id, "busy", "another request is pending");
         return;
     }
-    auto* job = new NetworkJob{this, id, to_mainnet};
+    auto* job = new NetworkJob{this, id, to_mainnet, m_from == Transport::Ble};
     if (xTaskCreate(network_worker, "usb_net_task", 6144, job, SIGN_WORKER_PRIO, nullptr) != pdPASS) {
         delete job;
         m_busy.store(false);
@@ -617,6 +700,7 @@ void UsbProtocol::network_worker(void* arg) {
     UsbProtocol* self = job->self;
     const uint32_t id = job->id;
     const bool mainnet = job->mainnet;
+    bind_worker(job->ble);
     delete job;
 
     {
@@ -646,6 +730,7 @@ void UsbProtocol::network_worker(void* arg) {
                          : st == SignStatus::BUSY      ? "busy" : "failed";
         send_error(id, code, "network not changed");
     }
+    unbind_worker();
     self->m_busy.store(false);
     vTaskDelete(nullptr);
 }
@@ -789,7 +874,7 @@ void UsbProtocol::cmd_sign_tx(uint32_t id, cJSON* req) {
         return;
     }
 
-    auto* job = new SignJob{this, id, {}};
+    auto* job = new SignJob{this, id, {}, m_from == Transport::Ble};
     if (!Crypto::Base64::decode(msg_item->valuestring, job->message) ||
         job->message.empty() || job->message.size() > MAX_TX_BYTES) {
         delete job;
@@ -816,8 +901,10 @@ void UsbProtocol::cmd_sign_tx(uint32_t id, cJSON* req) {
 void UsbProtocol::sign_worker(void* arg) {
     auto* job = static_cast<SignJob*>(arg);
     UsbProtocol* self = job->self;
+    bind_worker(job->ble);
     self->run_sign(*job);
     delete job;
+    unbind_worker();
     self->m_busy.store(false);
     vTaskDelete(nullptr);
 }
