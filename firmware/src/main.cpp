@@ -31,6 +31,7 @@
 #include "../lib/storage/Storage.hpp"
 #include "../lib/display/Display.hpp"
 #include "../lib/display/ui/UIManager.hpp"
+#include "blelink.h"
 #include "../lib/led_indicator/LedIndicator.hpp"
 #include "../lib/buzzer/Buzzer.hpp"
 #include "../lib/buttons/ButtonDriver.hpp"
@@ -1612,6 +1613,19 @@ extern "C" void app_main(void) {
         ESP_LOGI(TAG, "    Wallet           : %s", wallet_missing   ? "MISSING" : "FOUND");
         ESP_LOGI(TAG, "    Weather location : %s", location_missing ? "MISSING" : "SAVED");
         ESP_LOGI(TAG, "-------------------------------------------------");
+    }
+
+    // Companion app over Bluetooth ("Fuchey Link"). Bluetooth lines go only
+    // to the app protocol (read-only allowlist for now), never to the
+    // console command table below. Off until turned on in Menu > Bluetooth.
+    Fuchey::UsbProtocol::set_ble_sink([](const char* data, size_t len) {
+        return blelink_send(data, len);
+    });
+    blelink_set_line_handler([](const char* line) {
+        s_usb_protocol.handle_line(line, Fuchey::UsbProtocol::Transport::Ble);
+    });
+    if (blelink_get_enabled()) {
+        if (!blelink_begin()) ESP_LOGE(TAG, "Bluetooth link failed to start");
     }
 
     // 6. Spawn FreeRTOS Tasks with Strict CPU Core Pinning & Priorities

@@ -28,11 +28,30 @@ static constexpr const char* TAG = "UsbProtocol";
 static constexpr uint32_t SIGN_WORKER_STACK = 20480;  // TLS price fetch + signing
 static constexpr int      SIGN_WORKER_PRIO  = 4;
 
+UsbProtocol::BleSinkFn            UsbProtocol::s_ble_sink = nullptr;
+volatile TaskHandle_t UsbProtocol::s_ble_task = nullptr;
+
 UsbProtocol::UsbProtocol(WalletCore& core, WalletManager& manager,
                          PriceService& price, IsMainnetFn is_mainnet,
                          DeviceSettings* settings)
     : m_core(core), m_manager(manager), m_price(price), m_is_mainnet(is_mainnet),
-      m_settings(settings) {}
+      m_settings(settings) {
+    m_lock = xSemaphoreCreateMutex();
+}
+
+// Bluetooth P0 allowlist: read-only commands only. Signing, network switch,
+// Wi-Fi, uploads, wallet create/restore stay USB-only for now; key export,
+// reset and console commands are never reachable from Bluetooth at all
+// (Bluetooth bytes only ever reach this handler, never the console table).
+bool UsbProtocol::ble_allowed(const char* cmd) {
+    static const char* const kAllowed[] = {
+        "hello", "get_pubkey", "get_status", "get_settings", "item_list", "char_list",
+    };
+    for (const char* a : kAllowed) {
+        if (strcmp(cmd, a) == 0) return true;
+    }
+    return false;
+}
 
 // ─── CRC32 (IEEE 802.3 / zlib) ────────────────────────────
 uint32_t UsbProtocol::crc32(const uint8_t* data, size_t len) {
@@ -60,6 +79,18 @@ void UsbProtocol::send(cJSON* obj) {
     cJSON_Delete(obj);
     if (!json) return;
     uint32_t crc = crc32(reinterpret_cast<const uint8_t*>(json), strlen(json));
+    // Reply to a Bluetooth request: same line, sent over the Bluetooth link.
+    if (s_ble_sink && s_ble_task != nullptr && s_ble_task == xTaskGetCurrentTaskHandle()) {
+        const size_t n = strlen(json) + 2 + 1 + 8 + 1;   // @@ json * CRC \n
+        char* line = static_cast<char*>(malloc(n + 1));
+        if (line) {
+            snprintf(line, n + 1, "%s%s*%08lX\n", PREFIX, json, static_cast<unsigned long>(crc));
+            s_ble_sink(line, strlen(line));
+            free(line);
+        }
+        cJSON_free(json);
+        return;
+    }
     // One printf call → one locked write, so log lines cannot split a frame.
     printf("%s%s*%08lX\n", PREFIX, json, static_cast<unsigned long>(crc));
     fflush(stdout);
@@ -78,7 +109,20 @@ void UsbProtocol::send_error(uint32_t id, const char* code, const char* detail) 
 }
 
 // ─── Input ────────────────────────────────────────────────
-bool UsbProtocol::handle_line(const char* line) {
+bool UsbProtocol::handle_line(const char* line, Transport from) {
+    if (!line || strncmp(line, PREFIX, 2) != 0) return false;
+    if (!m_lock) m_lock = xSemaphoreCreateMutex();
+    if (m_lock) xSemaphoreTake(m_lock, portMAX_DELAY);
+    m_from = from;
+    if (from == Transport::Ble) s_ble_task = xTaskGetCurrentTaskHandle();
+    const bool handled = handle_line_impl(line);
+    s_ble_task = nullptr;
+    m_from = Transport::Usb;
+    if (m_lock) xSemaphoreGive(m_lock);
+    return handled;
+}
+
+bool UsbProtocol::handle_line_impl(const char* line) {
     if (!line || strncmp(line, PREFIX, 2) != 0) return false;
 
     const char* json = line + 2;
@@ -115,6 +159,8 @@ bool UsbProtocol::handle_line(const char* line) {
 
     if (!cmd) {
         send_error(id, "bad_request", "missing cmd");
+    } else if (m_from == Transport::Ble && !ble_allowed(cmd)) {
+        send_error(id, "usb_only", "plug in the USB cable for this");
     } else if (strcmp(cmd, "hello") == 0) {
         cmd_hello(id);
     } else if (strcmp(cmd, "get_pubkey") == 0) {
@@ -192,6 +238,8 @@ void UsbProtocol::cmd_hello(uint32_t id) {
     cJSON_AddBoolToObject(obj, "has_wallet", addr.has_value());
     if (addr) cJSON_AddStringToObject(obj, "pubkey", addr->c_str());
     cJSON_AddBoolToObject(obj, "busy", m_busy.load());
+    // Which link this reply travels on; over "ble" only read-only commands work.
+    cJSON_AddStringToObject(obj, "link", m_from == Transport::Ble ? "ble" : "usb");
     // Optional features, so the app can adapt to older firmware.
     cJSON* caps = cJSON_AddArrayToObject(obj, "caps");
     cJSON_AddItemToArray(caps, cJSON_CreateString("show_address"));

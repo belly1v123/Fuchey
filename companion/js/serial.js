@@ -1,4 +1,6 @@
-// Fuchey companion — USB transport (Web Serial) for protocol v1.
+// Fuchey companion — transports for protocol v1: USB (Web Serial) and
+// Bluetooth LE (Web Bluetooth, "Fuchey Link" service). Both carry the same
+// lines; only the pipe differs.
 //
 // Frames are single lines shared with the device's log output:
 //   @@<json>*<CRC32 hex, 8 upper-case chars>\n
@@ -31,6 +33,12 @@ export function crc32(bytes) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
+// Fuchey Link (BLE). Must match firmware/components/blelink/blelink.h.
+const BLE_SERVICE = "ead10001-af7a-4bd9-943a-231a21b7facb";
+const BLE_RX = "ead10002-af7a-4bd9-943a-231a21b7facb";   // app → Fuchey (write)
+const BLE_TX = "ead10003-af7a-4bd9-943a-231a21b7facb";   // Fuchey → app (notify)
+const BLE_CHUNK = 180;      // bytes per write (fits a typical 185+ MTU)
+
 const hex8 = (n) => n.toString(16).toUpperCase().padStart(8, "0");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -50,10 +58,78 @@ export class FucheyDevice extends EventTarget {
     this.nextId = 1;
     this.pending = new Map();   // id → {resolve, reject, onEvent, timer}
     this.encoder = new TextEncoder();
+    this.link = null;           // "usb" | "ble" while connected
   }
 
   static supported() {
     return "serial" in navigator;
+  }
+
+  static bleSupported() {
+    return !!navigator.bluetooth;
+  }
+
+  /**
+   * Connect over Bluetooth. Shows Chrome's device list, then waits while
+   * the phone/computer pairs (code on Fuchey's screen + B1). onStatus(text)
+   * reports progress for the connecting screen.
+   */
+  async connectBle(onStatus = () => {}) {
+    const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [BLE_SERVICE] }] });
+    onStatus("Connecting…");
+    dev.addEventListener("gattserverdisconnected", () => {
+      if (this.link === "ble") this._closed("disconnected");
+    });
+    const server = await dev.gatt.connect();
+    this.port = dev;
+    this.link = "ble";
+    this._ble = { dev, server, rx: null, tx: null, decoder: new TextDecoder(), buf: "", queue: Promise.resolve() };
+    const svc = await server.getPrimaryService(BLE_SERVICE);
+    this._ble.rx = await svc.getCharacteristic(BLE_RX);
+    this._ble.tx = await svc.getCharacteristic(BLE_TX);
+    this._ble.tx.addEventListener("characteristicvaluechanged", (e) => this._onBleData(e.target.value));
+    // Subscribing needs a paired, encrypted link, so this is where pairing
+    // happens. Keep trying while the user compares the code (up to ~90 s).
+    onStatus("Pairing: check the code on Fuchey matches, then press B1 on Fuchey and Pair on this device.");
+    const deadline = Date.now() + 90000;
+    for (;;) {
+      if (this.link !== "ble") throw new DeviceError("disconnected", "Fuchey closed the Bluetooth link");
+      try {
+        await this._ble.tx.startNotifications();
+        break;
+      } catch (e) {
+        if (Date.now() > deadline) throw new DeviceError("pairing_failed", "pairing did not finish");
+        await sleep(2000);
+      }
+    }
+    onStatus("Paired — saying hello…");
+  }
+
+  _onBleData(view) {
+    const b = this._ble;
+    if (!b) return;
+    b.buf += b.decoder.decode(new Uint8Array(view.buffer, view.byteOffset, view.byteLength), { stream: true });
+    let nl;
+    while ((nl = b.buf.indexOf("\n")) >= 0) {
+      const line = b.buf.slice(0, nl).replace(/\r$/, "");
+      b.buf = b.buf.slice(nl + 1);
+      this._onLine(line);
+    }
+    if (b.buf.length > 65536) b.buf = "";
+  }
+
+  // GATT allows one operation at a time: writes are queued.
+  _bleWrite(text) {
+    const b = this._ble;
+    const bytes = this.encoder.encode(text);
+    const job = b.queue.then(async () => {
+      for (let i = 0; i < bytes.length; i += BLE_CHUNK) {
+        if (this.link !== "ble") throw new DeviceError("disconnected");
+        await b.rx.writeValueWithResponse(bytes.subarray(i, i + BLE_CHUNK));
+      }
+    });
+    b.queue = job.catch(() => {});
+    return job;
   }
 
   get connected() {
@@ -82,12 +158,21 @@ export class FucheyDevice extends EventTarget {
       await this.port.setSignals({ dataTerminalReady: false, requestToSend: false });
     } catch { /* not supported on every platform */ }
     this.port.addEventListener?.("disconnect", () => this._closed("disconnected"));
+    this.link = "usb";
     this._readLoop();
   }
 
   async disconnect() {
     const port = this.port;
     if (!port) return;
+    if (this.link === "ble") {
+      this.port = null;
+      this.link = null;
+      try { this._ble?.dev.gatt.disconnect(); } catch {}
+      this._ble = null;
+      this._closed("closed");
+      return;
+    }
     this.port = null;
     try { await this.reader?.cancel(); } catch {}
     try { await port.close(); } catch {}
@@ -101,6 +186,8 @@ export class FucheyDevice extends EventTarget {
     }
     this.pending.clear();
     this.port = null;
+    this.link = null;
+    this._ble = null;
     this.dispatchEvent(new CustomEvent("disconnect", { detail: reason }));
   }
 
@@ -163,6 +250,7 @@ export class FucheyDevice extends EventTarget {
   }
 
   async _write(text) {
+    if (this.link === "ble") return this._bleWrite(text);
     const bytes = this.encoder.encode(text);
     const writer = this.port.writable.getWriter();
     try {

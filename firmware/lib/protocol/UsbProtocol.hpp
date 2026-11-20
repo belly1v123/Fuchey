@@ -75,6 +75,9 @@
 #include "DeviceSettings.hpp"
 #include "../wallet/RecoveryController.hpp"
 #include "../wallet/WalletCreateSession.hpp"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 #include <atomic>
 #include <cstdint>
 #include <vector>
@@ -96,9 +99,18 @@ public:
                 PriceService& price, IsMainnetFn is_mainnet,
                 DeviceSettings* settings = nullptr);
 
+    // Where a request came from. Replies go back the same way.
+    enum class Transport : uint8_t { Usb = 0, Ble = 1 };
+    // Writes one complete reply line to the Bluetooth link.
+    using BleSinkFn = bool (*)(const char* data, size_t len);
+    static void set_ble_sink(BleSinkFn fn) { s_ble_sink = fn; }
+
     // Returns true when `line` is a protocol frame (handled here, including
     // malformed frames); false for ordinary console commands.
-    bool handle_line(const char* line);
+    // Bluetooth (Transport::Ble) may only use the read-only allowlist in
+    // ble_allowed(); everything else answers "usb_only". Callers are
+    // serialised, so USB and Bluetooth requests never run at the same time.
+    bool handle_line(const char* line, Transport from = Transport::Usb);
 
     // Shared with the UI (which draws the words and handles B1/B3/B4).
     void set_create_session(WalletCreateSession* s) { m_create = s; }
@@ -124,6 +136,15 @@ private:
     WalletCreateSession* m_create{nullptr};
     bool              m_create_active{false};
     std::atomic<bool> m_busy{false};
+    SemaphoreHandle_t m_lock{nullptr};
+    Transport         m_from{Transport::Usb};
+
+    bool handle_line_impl(const char* line);
+    static bool ble_allowed(const char* cmd);
+    static BleSinkFn            s_ble_sink;
+    // Task currently answering a Bluetooth request (replies from that task
+    // go to Bluetooth; replies from any other task, e.g. workers, to USB).
+    static volatile TaskHandle_t s_ble_task;
 
     void cmd_hello(uint32_t id);
     void cmd_get_pubkey(uint32_t id);

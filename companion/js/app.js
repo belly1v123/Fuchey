@@ -163,6 +163,44 @@ async function connect(port = null) {
   }
 }
 
+// Bluetooth (test): pick Fuchey in Chrome's Bluetooth list, pair once with
+// the code on Fuchey's screen + B1. Read-only for now: wallet address,
+// balance and status. Sending, setup and wardrobe still need USB.
+async function connectBle() {
+  if (state.info || $("btn-connect-ble").disabled) return;
+  $("btn-connect-ble").disabled = true;
+  $("result").classList.add("hidden");
+  connectCancelled = false;
+  try {
+    await device.connectBle((text) => setConnecting(true, text));
+    log("— Bluetooth link ready, saying hello…");
+    const info = await device.hello(15000);
+    if (info.proto !== 1) throw new Error(`Unsupported protocol v${info.proto}; update the page or firmware.`);
+    info.caps = [];                 // over Bluetooth: read-only features only (test build)
+    state.info = info;
+    state.network = info.network;
+    renderConnected();
+    $("act-send").classList.add("hidden");
+    $("send").classList.add("hidden");
+    showResult(true, "Connected with Bluetooth (test). You can see your wallet and balance. " +
+      "Sending, Wi-Fi setup and the wardrobe still need the USB cable for now.");
+    await refreshBalances();
+  } catch (e) {
+    if (e?.name === "NotFoundError") { /* list closed */ }
+    else if (connectCancelled) log("— Bluetooth connect cancelled");
+    else if (e?.code === "pairing_failed") {
+      showResult(false, "Pairing didn't finish. On Fuchey open Menu › Bluetooth › Pair phone, then try again.");
+    } else {
+      showResult(false, `Could not connect with Bluetooth: ${describe(e)}. ` +
+        "Check Bluetooth is on and Fuchey is in pair mode (Menu › Bluetooth › Pair phone), then try again.");
+    }
+    await device.disconnect();
+  } finally {
+    setConnecting(false);
+    $("btn-connect-ble").disabled = false;
+  }
+}
+
 // Reconnect to an already-allowed Fuchey without a click (page load,
 // replug). Skipped after an explicit Disconnect in this tab.
 async function autoReconnect(delayMs = 0) {
@@ -1059,6 +1097,10 @@ function init() {
   }
   wardrobe.init({ device, rpc, log, describe });
   $("btn-connect").addEventListener("click", () => connect());
+  if (FucheyDevice.bleSupported()) {
+    $("btn-connect-ble").classList.remove("hidden");
+    $("btn-connect-ble").addEventListener("click", () => connectBle());
+  }
   $("btn-connect-cancel").addEventListener("click", async () => {
     connectCancelled = true;
     autoPref.off = true;                    // don't immediately auto-reconnect again

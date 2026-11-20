@@ -42,6 +42,7 @@
 #include "esp_timer.h"
 #include "../../wallet/WalletCore.hpp"
 #include "blehid_remote.h"
+#include "blelink.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -159,11 +160,32 @@ void UIManager::set_screen(UIScreen screen) {
             m_hid_started = false;
         }
         m_hid_connected = false;
+        // Give the Bluetooth stack back to the companion-app link.
+        if (m_ble_paused_for_hid) {
+            m_ble_paused_for_hid = false;
+            if (!blelink_begin()) ESP_LOGE(TAG, "[BLE] app link failed to restart");
+        }
+    }
+    if (m_current_screen == UIScreen::BLE_LINK && screen != UIScreen::BLE_LINK) {
+        blelink_close_pairing();   // pair mode only while this screen is open
+        m_ble_forget_armed_until_ms = 0;
     }
     m_current_screen = screen;
+    if (screen == UIScreen::BLE_LINK) {
+        m_ble_index = 0;
+        m_ble_forget_armed_until_ms = 0;
+        m_ble_msg_until_ms = 0;
+        m_ble_bonds = blelink_bond_count();
+        (void)blelink_take_pair_result();   // forget stale outcomes
+    }
     if (screen == UIScreen::HID_REMOTE) {
         m_hid_index = 0;
         m_hid_connected = blehid_is_connected();
+        // One Bluetooth stack: the app link pauses while Media Remote is open.
+        if (!m_hid_started && blelink_is_started()) {
+            blelink_end();
+            m_ble_paused_for_hid = true;
+        }
         if (!m_hid_started) {
             m_hid_started = blehid_begin();
             if (!m_hid_started) {
@@ -473,6 +495,7 @@ void UIManager::go_back() {
         case UIScreen::WALLET_INFO:
         case UIScreen::POMODORO_VIEW:
         case UIScreen::HID_REMOTE:
+        case UIScreen::BLE_LINK:
         case UIScreen::BADGE_VIEW:
         case UIScreen::FAIR_PASS:
             ESP_LOGI(TAG, "Screen: sub -> MENU_MAIN");
@@ -496,9 +519,10 @@ void UIManager::go_back() {
 // Main menu (horizontal icon carousel, 5 entries):
 //   0 = Wallet Info (hub)  1 = Pomodoro  2 = Badge (opens the pass)
 //   3 = Media Remote (BLE HID)  4 = DND mood toggle (swaps home Yeti anim)
+//   5 = Bluetooth (companion-app link: on/off, pair phone, forget phones)
 // View Balance and QR live under the Wallet Info hub, not top-level.
 void UIManager::open_menu_index(uint8_t index) {
-    m_menu_index = index % 5;
+    m_menu_index = index % 6;
     m_menu_prev_index = -1; // direct open: no slide animation
     if (m_menu_index == 0) {
         ESP_LOGI(TAG, "Screen: WALLET_INFO hub");
@@ -513,6 +537,9 @@ void UIManager::open_menu_index(uint8_t index) {
     } else if (m_menu_index == 3) {
         ESP_LOGI(TAG, "Screen: HID_REMOTE (BLE media)");
         set_screen(UIScreen::HID_REMOTE);
+    } else if (m_menu_index == 5) {
+        ESP_LOGI(TAG, "Screen: BLE_LINK (companion app)");
+        set_screen(UIScreen::BLE_LINK);
     } else {
         // DND mood toggle: flip the flag and jump home so the Yeti swap
         // is visible immediately. render_home rebuilds chrome + swaps anim.
@@ -553,7 +580,7 @@ void UIManager::step_wallet_tab(int8_t dir) {
 
 void UIManager::step_menu(int8_t dir) {
     int idx = static_cast<int>(m_menu_index);
-    idx = (idx + dir + 5) % 5;
+    idx = (idx + dir + 6) % 6;
     ESP_LOGI(TAG, "[Menu] %s -> index: %d", dir > 0 ? "Next" : "Prev", idx);
     if (m_current_screen == UIScreen::MENU_MAIN) {
         m_menu_index = static_cast<uint8_t>(idx);
@@ -802,6 +829,7 @@ void UIManager::render() {
         case UIScreen::BALANCE_VIEW: render_balance();     break;
         case UIScreen::POMODORO_VIEW: render_pomodoro();   break;
         case UIScreen::HID_REMOTE:    render_hid();         break;
+        case UIScreen::BLE_LINK:      render_ble();         break;
         case UIScreen::BADGE_VIEW:    render_badge();      break;
         case UIScreen::HOME:         break; // handled by early-return above (self-flushing)
         case UIScreen::FAIR_PASS:    render_fair_pass();   break;
@@ -943,18 +971,19 @@ void UIManager::render_menu() {
         const SpritePixel* icon; // nullptr -> monogram tile
         const char* mono;        // tile text when icon == nullptr
     };
-    static const MenuEntry kItems[5] = {
+    static const MenuEntry kItems[6] = {
         {"Wallet Info",  WalletInfoIcon_data, nullptr},
         {"Pomodoro",     PomodoroIcon_data,   nullptr},
         {"Badge",        BadgeIcon_data,      nullptr},
         {"Media Remote", BleHidIcon_data,      nullptr},
         {"DND",          nullptr,             "DND"}, // monogram tile, label live
+        {"Bluetooth",    nullptr,             "BT"},  // companion-app link
     };
 
     auto draw_entry = [&](int x, uint8_t idx) {
-        const MenuEntry& e = kItems[idx % 5];
+        const MenuEntry& e = kItems[idx % 6];
         // DND entry shows live state under the icon.
-        const char* label = (idx % 5 == 4)
+        const char* label = (idx % 6 == 4)
             ? (m_dnd_mode ? "DND: ON" : "DND: OFF")
             : e.label;
         if (e.icon != nullptr) {
@@ -2346,6 +2375,9 @@ void UIManager::run() {
             } else if (m_current_screen == UIScreen::HID_REMOTE) {
                 // HID remote owns all four buttons while open.
                 handle_hid_button(btn);
+            } else if (m_current_screen == UIScreen::BLE_LINK) {
+                // Bluetooth screen owns all four buttons while open.
+                handle_ble_button(btn);
             } else if (m_current_screen == UIScreen::WALLET_CREATE && m_create) {
                 // B4 next page, B3 back, B1 cancel (nothing is stored yet).
                 if (btn.event == ButtonEvent::PRESS) {
@@ -2457,6 +2489,9 @@ void UIManager::run() {
             }
             hid_tick(static_cast<uint32_t>(esp_timer_get_time() / 1000));
         }
+        if (m_current_screen == UIScreen::BLE_LINK) {
+            ble_tick(static_cast<uint32_t>(esp_timer_get_time() / 1000));
+        }
         // Buzzer pattern keeps sounding even if the user leaves the view.
         if (m_buzzer && m_buzz.is_active()) {
             m_buzz.tick(static_cast<uint32_t>(esp_timer_get_time() / 1000), *m_buzzer);
@@ -2541,6 +2576,15 @@ void UIManager::run() {
                     set_screen(UIScreen::MENU_MAIN);
                 }
             }
+        } else if (m_current_screen == UIScreen::BLE_LINK) {
+            // 60 s idle -> menu, but never while pair mode is open or a
+            // phone is waiting for the code to be confirmed.
+            uint32_t now = static_cast<uint32_t>(esp_timer_get_time() / 1000);
+            if (blelink_pairing_seconds_left() == 0 && !blelink_pairing_request(nullptr) &&
+                now - m_last_idle_cycle_ms >= 60000) {
+                ESP_LOGI(TAG, "Screen: BLE_LINK timeout -> MENU_MAIN");
+                set_screen(UIScreen::MENU_MAIN);
+            }
         } else if (m_current_screen == UIScreen::HID_REMOTE) {
             // 60s idle stops BLE (set_screen deinit) and returns to menu.
             // Generous window so phone/laptop pairing can complete.
@@ -2589,6 +2633,199 @@ void UIManager::run() {
 
         vTaskDelay(pdMS_TO_TICKS(Timing::DISPLAY_UPDATE_MS));
     }
+}
+
+// ─── Bluetooth: companion-app link (BLE_LINK) ──────────────
+// Rows: Bluetooth on/off, Pair phone (2-minute pair mode), Forget phones.
+// B3/B4 move, B2 selects, B1 back. While a phone waits for pairing the
+// screen shows its 6-digit code: physical B1 pairs, B2 cancels. Console-
+// injected buttons can cancel but never pair.
+namespace {
+constexpr uint32_t BLE_PAIR_WINDOW_S = 120;
+constexpr uint32_t BLE_MSG_MS        = 3000;
+} // namespace
+
+void UIManager::ble_message(const char* msg) {
+    snprintf(m_ble_msg, sizeof(m_ble_msg), "%s", msg);
+    m_ble_msg_until_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000) + BLE_MSG_MS;
+    request_redraw();
+}
+
+void UIManager::ble_tick(uint32_t now_ms) {
+    const int result = blelink_take_pair_result();
+    if (result == 1) {
+        ESP_LOGI(TAG, "[BLE] phone paired");
+        m_ble_bonds = blelink_bond_count();
+        ble_message("Phone paired!");
+    } else if (result == 2) {
+        ble_message("Pairing cancelled");
+    }
+    uint32_t code = 0;
+    const bool pending = blelink_pairing_request(&code);
+    const uint32_t secs = blelink_pairing_seconds_left();
+    const bool msg = static_cast<int32_t>(m_ble_msg_until_ms - now_ms) > 0;
+    const bool armed = static_cast<int32_t>(m_ble_forget_armed_until_ms - now_ms) > 0;
+    const uint32_t sig = static_cast<uint32_t>(blelink_state()) |
+                         (pending ? 1u << 3 : 0u) | (msg ? 1u << 4 : 0u) |
+                         (armed ? 1u << 5 : 0u) | (secs << 8);
+    if (sig != m_ble_sig) {
+        m_ble_sig = sig;
+        if (pending) m_last_idle_cycle_ms = now_ms;   // keep the screen awake
+        request_redraw();
+    }
+}
+
+void UIManager::handle_ble_button(const ButtonState& btn) {
+    if (btn.event != ButtonEvent::PRESS) return;
+    const uint32_t now = static_cast<uint32_t>(esp_timer_get_time() / 1000);
+
+    // A phone is waiting: only this choice is possible.
+    if (blelink_pairing_request(nullptr)) {
+        if (btn.id == ButtonId::B1_TX_BACK) {
+            if (btn.from_console) {
+                ESP_LOGW(TAG, "[BLE] console cannot approve pairing — press B1 on Fuchey");
+                return;
+            }
+            blelink_pairing_reply(true);
+        } else if (btn.id == ButtonId::B2_MENU_SELECT) {
+            blelink_pairing_reply(false);
+        }
+        request_redraw();
+        return;
+    }
+
+    if (btn.id == ButtonId::B1_TX_BACK) {
+        go_back();   // set_screen() closes pair mode
+        return;
+    }
+    if (btn.id == ButtonId::B3_PREV || btn.id == ButtonId::B4_NEXT) {
+        const int dir = btn.id == ButtonId::B4_NEXT ? 1 : 2;
+        m_ble_index = static_cast<uint8_t>((m_ble_index + dir) % 3);
+        m_ble_forget_armed_until_ms = 0;
+        request_redraw();
+        return;
+    }
+    if (btn.id != ButtonId::B2_MENU_SELECT) return;
+
+    if (m_ble_index == 0) {
+        if (blelink_is_started()) {
+            blelink_end();
+            blelink_set_enabled(false);
+            ble_message("Bluetooth off");
+        } else {
+            blelink_set_enabled(true);
+            ble_message(blelink_begin() ? "Bluetooth on" : "Bluetooth failed");
+        }
+        m_ble_bonds = blelink_bond_count();
+    } else if (m_ble_index == 1) {
+        if (!blelink_is_started()) {
+            blelink_set_enabled(true);
+            if (!blelink_begin()) {
+                ble_message("Bluetooth failed");
+                return;
+            }
+            m_ble_bonds = blelink_bond_count();
+        }
+        blelink_open_pairing(BLE_PAIR_WINDOW_S);
+        ble_message("Connect from the app");
+    } else {
+        if (!blelink_is_started()) {
+            ble_message("Turn Bluetooth on first");
+        } else if (static_cast<int32_t>(m_ble_forget_armed_until_ms - now) > 0) {
+            m_ble_forget_armed_until_ms = 0;
+            blelink_forget_all();
+            m_ble_bonds = blelink_bond_count();
+            ble_message("All phones forgotten");
+        } else {
+            m_ble_forget_armed_until_ms = now + BLE_MSG_MS;
+        }
+    }
+    request_redraw();
+}
+
+void UIManager::render_ble() {
+    static constexpr int kBoxX = 16, kBoxW = Display::WIDTH - 32, kBoxH = 30;
+    const uint32_t now = static_cast<uint32_t>(esp_timer_get_time() / 1000);
+
+    uint32_t code = 0;
+    if (blelink_pairing_request(&code)) {
+        m_display.draw_text_centered(8, "PAIR PHONE?", Display::FontSize::MEDIUM);
+        m_display.draw_hline(0, 30, Display::WIDTH, TFT_GRAY);
+        m_display.draw_text_centered(50, "Does your phone show", Display::FontSize::SMALL, TFT_SILVER);
+        m_display.draw_text_centered(64, "this code?", Display::FontSize::SMALL, TFT_SILVER);
+        char digits[8];
+        snprintf(digits, sizeof(digits), "%06lu", static_cast<unsigned long>(code % 1000000u));
+        m_display.draw_text_scaled((Display::WIDTH - 6 * 24) / 2, 96, digits, 4, TFT_CYAN);
+        m_display.draw_text_centered(150, "Pair only if it matches", Display::FontSize::SMALL, TFT_ORANGE);
+        m_display.draw_hline(0, 214, Display::WIDTH, TFT_GRAY);
+        m_display.draw_text_centered(222, "B1: pair   B2: cancel", Display::FontSize::SMALL, TFT_GRAY);
+        return;
+    }
+
+    char name[24]{};
+    blelink_get_name(name, sizeof(name));
+    m_display.draw_text_centered(8, "BLUETOOTH", Display::FontSize::MEDIUM);
+    m_display.draw_hline(0, 30, Display::WIDTH, TFT_GRAY);
+    m_display.draw_text_centered(40, name, Display::FontSize::MEDIUM, TFT_CYAN);
+
+    const uint32_t secs = blelink_pairing_seconds_left();
+    const blelink_state_t st = blelink_state();
+    char status[40];
+    Color st_color = TFT_ORANGE;
+    if (st == BLELINK_OFF) {
+        snprintf(status, sizeof(status), "Off");
+        st_color = TFT_GRAY;
+    } else if (st == BLELINK_READY) {
+        snprintf(status, sizeof(status), "Phone connected");
+        st_color = Colors::GREEN;
+    } else if (st == BLELINK_SECURING) {
+        snprintf(status, sizeof(status), "Phone connecting...");
+    } else if (secs > 0) {
+        snprintf(status, sizeof(status), "Pair mode: connect from app");
+    } else {
+        snprintf(status, sizeof(status), "On - waiting for phone");
+    }
+    const int st_w = 7 + 4 + static_cast<int>(strlen(status)) * 6;
+    const int st_x = (Display::WIDTH - st_w) / 2;
+    m_display.draw_bitmap(st_x, 62, 7, 7, HidIconDot, st_color);
+    m_display.draw_text(st_x + 11, 62, status, Display::FontSize::SMALL, st_color);
+
+    // Second line: a short message, else how many phones are paired.
+    char sub[40];
+    Color sub_color = TFT_SILVER;
+    if (static_cast<int32_t>(m_ble_msg_until_ms - now) > 0) {
+        snprintf(sub, sizeof(sub), "%s", m_ble_msg);
+        sub_color = Colors::WHITE;
+    } else if (m_ble_bonds >= 0) {
+        snprintf(sub, sizeof(sub), "%d paired %s", m_ble_bonds, m_ble_bonds == 1 ? "device" : "devices");
+    } else {
+        sub[0] = '\0';
+    }
+    if (sub[0]) m_display.draw_text_centered(78, sub, Display::FontSize::SMALL, sub_color);
+
+    char rows[3][20];
+    snprintf(rows[0], sizeof(rows[0]), "Bluetooth: %s", blelink_is_started() ? "ON" : "OFF");
+    if (secs > 0) {
+        snprintf(rows[1], sizeof(rows[1]), "Pair mode %lu:%02lu",
+                 static_cast<unsigned long>(secs / 60), static_cast<unsigned long>(secs % 60));
+    } else {
+        snprintf(rows[1], sizeof(rows[1]), "Pair phone");
+    }
+    if (static_cast<int32_t>(m_ble_forget_armed_until_ms - now) > 0) {
+        snprintf(rows[2], sizeof(rows[2]), "Press B2 again");
+    } else {
+        snprintf(rows[2], sizeof(rows[2]), "Forget phones");
+    }
+    for (int i = 0; i < 3; ++i) {
+        const int y = 104 + i * 34;
+        if (m_ble_index == i) m_display.fill_rect(kBoxX, y - 8, kBoxW, kBoxH, HID_FOCUS_BLUE);
+        const Color c = (i == 2 && static_cast<int32_t>(m_ble_forget_armed_until_ms - now) > 0)
+                        ? TFT_ORANGE : Colors::WHITE;
+        m_display.draw_text(kBoxX + 10, y, rows[i], Display::FontSize::MEDIUM, c);
+    }
+
+    m_display.draw_hline(0, 214, Display::WIDTH, TFT_GRAY);
+    m_display.draw_text_centered(222, "B2:ok B3:^ B4:v B1:back", Display::FontSize::SMALL, TFT_GRAY);
 }
 
 } // namespace Fuchey

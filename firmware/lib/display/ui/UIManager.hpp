@@ -46,7 +46,8 @@ enum class UIScreen {
     HID_REMOTE,
     RECOVERY,      // scrambled-grid phrase entry (driven by the companion app)
     WALLET_CREATE, // new wallet: words shown on device only, confirmed via app grid
-    HOME
+    HOME,
+    BLE_LINK       // Bluetooth link to the companion app: on/off, pair phone, forget
 };
 
 // Setup wizard stages (first-boot only)
@@ -195,6 +196,16 @@ private:
     uint8_t m_hid_repeat_row{0};
     uint32_t m_hid_repeat_next_ms{0};
 
+    // Bluetooth app link (BLE_LINK). Rows: 0 on/off, 1 pair phone, 2 forget.
+    // Pairing a new phone needs the code on screen + physical B1.
+    uint8_t  m_ble_index{0};
+    bool     m_ble_paused_for_hid{false};   // Media Remote borrowed the stack
+    int      m_ble_bonds{-1};
+    uint32_t m_ble_forget_armed_until_ms{0};
+    uint32_t m_ble_msg_until_ms{0};
+    char     m_ble_msg[32]{};
+    uint32_t m_ble_sig{0};                   // last drawn state (redraw on change)
+
     // HOME screen player (Pass_design bg + clock + animated Yeti overlay).
     SpritePlayer m_home_yeti;
     // DND mood: when true the home overlay plays the DND Yeti instead of idle.
@@ -269,6 +280,10 @@ private:
     void handle_hid_button(const ButtonState& btn);
     void hid_send_row(uint8_t row);
     void hid_tick(uint32_t now_ms);
+    void render_ble();
+    void handle_ble_button(const ButtonState& btn);
+    void ble_tick(uint32_t now_ms);
+    void ble_message(const char* msg);
     void pomo_tick(uint32_t now_ms);
     void open_menu_index(uint8_t index);
     void open_wallet_tab(uint8_t tab);
