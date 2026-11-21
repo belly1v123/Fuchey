@@ -484,3 +484,20 @@ label.check input { width: auto; accent-color: var(--orange); }
   .toast { bottom: 32px; left: calc(50% + var(--side) / 2); }
 }
 @keyframes pop { from { transform: translateY(12px); opacity: .6; } to { transform: none; opacity: 1; } }
+
+/* Developer mode (Settings › About › tap the version 7 times). */
+body:not(.dev) .dev-only,
+body:not(.dev-usb) .usb-only,
+body:not(.dev-loc) .loc-only { display: none !important; }
+body.dev .dev-off-note { display: none; }
+.dev-body { display: grid; gap: 18px; margin-top: 8px; }
+.dev-item h3 { margin: 0 0 8px; font: 700 14px/1.2 var(--display); }
+.dev-item + .dev-item { border-top: var(--hair); padding-top: 14px; }
+label.switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font: 600 14px/1 var(--display); text-transform: none; letter-spacing: 0; color: var(--ink); }
+label.switch input { appearance: none; -webkit-appearance: none; width: 40px; height: 22px; margin: 0; border: var(--line); border-radius: 22px; background: var(--card); position: relative; cursor: pointer; transition: background .15s var(--ease); }
+label.switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--navy); transition: transform .15s var(--ease); }
+label.switch input:checked { background: var(--orange); }
+label.switch input:checked::after { transform: translateX(18px); background: #fff; }
+label.switch input:focus-visible { outline: 3px solid var(--orange); outline-offset: 2px; }
+button.about-version { margin-top: 6px; padding: 0; border: 0; background: none; box-shadow: none; font: 400 11px/1.4 var(--mono); color: var(--ink-3); cursor: default; }
+button.about-version:hover { background: none; }

@@ -76,7 +76,11 @@ async function loadPackIndex() {
   }
 }
 
-const devAll = () => { try { return localStorage.getItem(DEV_ALL_KEY) === "1"; } catch { return false; } };
+// Only while developer mode is on (Settings › Developer options).
+const devAll = () => {
+  try { return localStorage.getItem("fuchey.dev.on") === "1" && localStorage.getItem(DEV_ALL_KEY) === "1"; }
+  catch { return false; }
+};
 
 function setMsg(text, ok = false) {
   const el = $("wr-msg");
@@ -721,7 +725,8 @@ export function init(c) {
   listenForStandardWallets();
   $("btn-wr-phantom").addEventListener("click", addWallet);
   const dev = $("dev-all-chars");
-  dev.checked = devAll();
+  try { dev.checked = localStorage.getItem(DEV_ALL_KEY) === "1"; } catch { dev.checked = false; }
+  document.addEventListener("fuchey-dev", () => { if (wr.info) render(); });
   dev.addEventListener("change", () => {
     try { dev.checked ? localStorage.setItem(DEV_ALL_KEY, "1") : localStorage.removeItem(DEV_ALL_KEY); } catch {}
     if (wr.info) render();
