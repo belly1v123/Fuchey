@@ -1176,10 +1176,18 @@ function init() {
   }
   $("btn-connect").textContent = usbLabel();
   $("about-version").addEventListener("click", onVersionTap);
+  // Turning it off locks Developer options again (like Android): the card
+  // disappears until the version is tapped 7 times once more.
   $("dev-on").addEventListener("change", (e) => {
-    lsSet(DEV.on, e.target.checked ? "1" : null);
+    if (e.target.checked) {
+      lsSet(DEV.on, "1");
+      toast("Developer mode is on");
+    } else {
+      for (const k of Object.values(DEV)) lsSet(k, null);
+      toast("Developer mode is off");
+      log("— developer mode off (tap the version 7 times to turn it back on)");
+    }
     applyDev();
-    toast(e.target.checked ? "Developer mode is on" : "Developer mode is off");
   });
   $("dev-usb").addEventListener("change", (e) => { lsSet(DEV.usb, e.target.checked ? "1" : null); applyDev(); });
   $("dev-loc").addEventListener("change", (e) => { lsSet(DEV.loc, e.target.checked ? "1" : null); applyDev(); });
