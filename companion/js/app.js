@@ -160,7 +160,7 @@ async function connect(port = null) {
   } finally {
     setConnecting(false);
     $("btn-connect").disabled = false;
-    $("btn-connect").textContent = "Connect Fuchey";
+    $("btn-connect").textContent = "Connect";
   }
 }
 

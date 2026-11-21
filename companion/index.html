@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Fuchey Wallet</title>
-  <!-- Same fonts as fuchey.xyz; system fonts take over when offline. -->
+  <!-- Archivo + JetBrains Mono; system fonts take over when offline. -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Michroma&family=Sora:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body class="offline">
@@ -15,7 +15,8 @@
     <!-- ── Header ─────────────────────────────────────────── -->
     <header class="top">
       <div class="brand">
-        <img class="wordmark" src="img/fuchey-logo.png" alt="Fuchey">
+        <img class="mark" src="img/fuchey-logo.png" alt="">
+        <span class="brand-name">Fuchey</span>
       </div>
       <div class="conn">
         <span id="net-badge" class="badge hidden"></span>
@@ -41,23 +42,15 @@
 
       <!-- Not connected -->
       <section id="intro" class="empty">
-        <img class="wordmark" src="img/fuchey-logo.png" alt="Fuchey">
-        <p class="tagline">Hardware wallet · desk buddy</p>
+        <img class="logo" src="img/fuchey-logo.png" alt="Fuchey">
         <div id="connecting" class="connecting hidden" role="status" aria-live="polite">
           <div class="loader" aria-hidden="true"><i></i><i></i><i></i></div>
           <div class="connecting-title">Connecting to Fuchey</div>
           <div id="connecting-status" class="muted small">Opening the USB port…</div>
           <button id="btn-connect-cancel" class="ghost small" type="button">Cancel</button>
         </div>
-        <div class="steps">
-          <div class="step"><b>1</b>Plug Fuchey into this computer with a USB cable in its COM socket</div>
-          <div class="step"><b>2</b>Wait for the Yeti on its home screen</div>
-          <div class="step"><b>3</b>Press Connect and pick its port</div>
-        </div>
-        <button id="btn-connect" class="primary big">Connect Fuchey</button>
-        <button id="btn-connect-ble" class="ghost small hidden" type="button">or connect with Bluetooth (test)</button>
-        <p class="muted small">Every transaction is shown on Fuchey and signed only when you press
-          <b>B1</b>. Your keys never leave the device.</p>
+        <button id="btn-connect" class="primary big">Connect</button>
+        <button id="btn-connect-ble" class="link small hidden" type="button">or connect with Bluetooth (test)</button>
       </section>
 
       <!-- ── Wallet tab ───────────────────────────────────── -->
