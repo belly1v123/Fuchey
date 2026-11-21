@@ -188,9 +188,9 @@ void blelink_get_name(char *out, size_t out_len) {
 // ─── Saved on/off ──────────────────────────────────────────
 bool blelink_get_enabled(void) {
     nvs_handle_t h;
-    uint8_t v = 0;
+    uint8_t v = 1;   // default ON: Bluetooth is the app's main link
     if (nvs_open(BLELINK_NVS_NS, NVS_READONLY, &h) == ESP_OK) {
-        if (nvs_get_u8(h, BLELINK_NVS_KEY_ON, &v) != ESP_OK) v = 0;
+        if (nvs_get_u8(h, BLELINK_NVS_KEY_ON, &v) != ESP_OK) v = 1;
         nvs_close(h);
     }
     return v == 1;

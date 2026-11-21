@@ -56,10 +56,11 @@ UsbProtocol::UsbProtocol(WalletCore& core, WalletManager& manager,
 
 // Bluetooth allowlist (paired, encrypted link only). Money and network
 // changes still need B1 on Fuchey; joining a Wi-Fi network over Bluetooth
-// also needs B1. Wallet create / restore (recovery words) stay USB-only,
-// and key export, reset and console commands are never reachable from
-// Bluetooth at all (Bluetooth bytes only reach this handler, never the
-// console table).
+// also needs B1. Wallet create / restore work too: the words are only ever
+// drawn on Fuchey's screen (the app sends box positions), and saving needs
+// a button on Fuchey. Key export, reset and console commands are never
+// reachable from Bluetooth at all (Bluetooth bytes only reach this handler,
+// never the console table).
 bool UsbProtocol::ble_allowed(const char* cmd) {
     static const char* const kAllowed[] = {
         "hello", "get_pubkey", "get_status", "get_settings", "set_setting",
@@ -67,6 +68,8 @@ bool UsbProtocol::ble_allowed(const char* cmd) {
         "wifi_scan", "set_wifi", "set_location", "set_network",
         "item_begin", "item_chunk", "item_end", "item_list", "item_delete",
         "char_begin", "char_chunk", "char_end", "char_list", "char_delete",
+        "recovery_start", "recovery_tap", "recovery_cancel",
+        "wallet_create_start", "wallet_create_state", "wallet_create_tap", "wallet_create_cancel",
     };
     for (const char* a : kAllowed) {
         if (strcmp(cmd, a) == 0) return true;
@@ -268,11 +271,9 @@ void UsbProtocol::cmd_hello(uint32_t id) {
     if (m_settings) {
         cJSON_AddItemToArray(caps, cJSON_CreateString("settings_v1"));
     }
-    // Recovery words never travel over Bluetooth: create/restore are USB-only.
-    const bool ble = on_ble();
-    if (m_rc && !ble) cJSON_AddItemToArray(caps, cJSON_CreateString("recovery_grid"));
-    if (m_create && !ble) cJSON_AddItemToArray(caps, cJSON_CreateString("wallet_create"));
-    if (ble) cJSON_AddItemToArray(caps, cJSON_CreateString("wifi_confirm"));
+    if (m_rc) cJSON_AddItemToArray(caps, cJSON_CreateString("recovery_grid"));
+    if (m_create) cJSON_AddItemToArray(caps, cJSON_CreateString("wallet_create"));
+    if (on_ble()) cJSON_AddItemToArray(caps, cJSON_CreateString("wifi_confirm"));
     if (m_settings) cJSON_AddItemToArray(caps, cJSON_CreateString("network_switch"));
     if (item_store().mounted()) {
         cJSON_AddItemToArray(caps, cJSON_CreateString("wardrobe_v1"));
@@ -528,6 +529,7 @@ struct RestoreJob {
     UsbProtocol* self;
     uint32_t     id;
     std::string  phrase;
+    bool         ble;
 };
 } // namespace
 
@@ -579,7 +581,7 @@ void UsbProtocol::cmd_recovery_tap(uint32_t id, cJSON* req) {
 
     // Restore: show the address on Fuchey and wait for a hardware B1 tap
     // (off the console task — the confirmation blocks up to 30 s).
-    auto* job = new RestoreJob{this, id, std::move(phrase)};
+    auto* job = new RestoreJob{this, id, std::move(phrase), m_from == Transport::Ble};
     m_recovery_confirming.store(true);
     if (xTaskCreate(restore_worker, "usb_restore", 8192, job, SIGN_WORKER_PRIO, nullptr) != pdPASS) {
         std::fill(job->phrase.begin(), job->phrase.end(), '\0');
@@ -592,6 +594,7 @@ void UsbProtocol::cmd_recovery_tap(uint32_t id, cJSON* req) {
 void UsbProtocol::restore_worker(void* arg) {
     auto* job = static_cast<RestoreJob*>(arg);
     UsbProtocol* self = job->self;
+    bind_worker(job->ble);
     using R = RecoveryController::Result;
     R result = R::FAILED;
     std::string address;
@@ -621,6 +624,7 @@ void UsbProtocol::restore_worker(void* arg) {
     delete job;
     self->m_recovery_confirming.store(false);
     self->finish_recovery(id, result, result == R::RESTORED ? address : "");
+    unbind_worker();
     vTaskDelete(nullptr);
 }
 

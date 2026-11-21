@@ -48,7 +48,7 @@ void blelink_end(void);
 bool blelink_is_started(void);
 blelink_state_t blelink_state(void);
 
-// Saved on/off choice (NVS namespace "fuchey_ble"). Default: off.
+// Saved on/off choice (NVS namespace "fuchey_ble"). Default: on.
 bool blelink_get_enabled(void);
 void blelink_set_enabled(bool on);
 
