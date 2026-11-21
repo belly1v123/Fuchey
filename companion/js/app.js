@@ -301,6 +301,18 @@ navigator.serial?.addEventListener("connect", () => {
   autoReconnect(8000);
 });
 
+let mainnetNoticeNet = null;
+let mainnetNoticeTimer = null;
+function showMainnetNotice() {
+  $("mainnet-banner").classList.remove("hidden");
+  clearTimeout(mainnetNoticeTimer);
+  mainnetNoticeTimer = setTimeout(hideMainnetNotice, 6000);
+}
+function hideMainnetNotice() {
+  clearTimeout(mainnetNoticeTimer);
+  $("mainnet-banner").classList.add("hidden");
+}
+
 function renderConnected() {
   const { info, network } = state;
   document.body.classList.remove("offline");
@@ -310,7 +322,11 @@ function renderConnected() {
   const badge = $("net-badge");
   badge.textContent = network.toUpperCase();
   badge.className = `badge ${network}`;
-  $("mainnet-banner").classList.toggle("hidden", network !== "mainnet");
+  // Mainnet warning pops up for a few seconds when Fuchey goes (or is
+  // found) on mainnet, then gets out of the way. The header badge stays.
+  if (network === "mainnet" && mainnetNoticeNet !== "mainnet") showMainnetNotice();
+  if (network !== "mainnet") hideMainnetNotice();
+  mainnetNoticeNet = network;
   $("wallet").classList.remove("hidden");
   $("wallet").classList.toggle("no-wallet", !info.has_wallet);
   $("device-empty").classList.add("hidden");
@@ -342,6 +358,10 @@ function renderConnected() {
   const canNet = Array.isArray(info.caps) && info.caps.includes("network_switch");
   $("net-row").classList.toggle("hidden", !canNet);
   $("net-none").classList.toggle("hidden", canNet);
+  const canReset = Array.isArray(info.caps) && info.caps.includes("reset_v1");
+  $("reset-box").classList.toggle("hidden", !canReset);
+  $("reset-none").classList.toggle("hidden", canReset);
+  $("btn-erase-wallet").classList.toggle("hidden", !info.has_wallet);
   $("net-current").textContent = network.toUpperCase();
   $("net-current").className = network === "mainnet" ? "error" : "note";
   $("btn-net").textContent = network === "mainnet" ? "Switch to DEVNET" : "Switch to MAINNET";
@@ -366,13 +386,16 @@ function renderDisconnected() {
   $("btn-connect").classList.remove("hidden");
   $("btn-disconnect").classList.add("hidden");
   $("net-badge").className = "badge hidden";
-  $("mainnet-banner").classList.add("hidden");
+  hideMainnetNotice();
+  mainnetNoticeNet = null;
   $("wallet").classList.add("hidden");
   $("send").classList.add("hidden");
   $("setup").classList.add("hidden");
   $("recovery").classList.add("hidden");
   $("net-row").classList.add("hidden");
   $("net-none").classList.remove("hidden");
+  $("reset-box").classList.add("hidden");
+  $("reset-none").classList.remove("hidden");
   wardrobe.onDisconnected();
   $("device-empty").classList.remove("hidden");
   closeSheet("sheet-send");
@@ -679,6 +702,30 @@ async function onWifiSubmit(ev) {
     setMsg("wifi-msg", describe(e));
   } finally {
     btn.disabled = false;
+  }
+}
+
+// ── erase wallet / factory reset (B1 held 3 s on the device) ──
+async function onErase(factory) {
+  const what = factory ? "FACTORY RESET Fuchey" : "ERASE the wallet on Fuchey";
+  const extra = factory ? "\n\nThis also clears Wi-Fi, weather, settings, Bluetooth pairings and wardrobe items." : "";
+  if (!window.confirm(`${what}?${extra}\n\nWithout your recovery words, the money in this wallet is gone for good.`)) return;
+  const btns = [$("btn-erase-wallet"), $("btn-factory-reset")];
+  btns.forEach((b) => { b.disabled = true; });
+  setMsg("reset-msg", "Asking Fuchey…", true);
+  try {
+    await device.erase(factory, (evt) => {
+      if (evt.event === "awaiting_confirmation") {
+        setMsg("reset-msg", "On Fuchey: hold B1 for 3 seconds to erase, or double-press B1 to cancel.", true);
+      }
+    });
+    setMsg("reset-msg", factory ? "Fuchey was reset and is restarting." : "Wallet erased. Fuchey is restarting.", true);
+    log(`— ${factory ? "factory reset" : "wallet erased"}; Fuchey is restarting`);
+  } catch (e) {
+    setMsg("reset-msg", e?.code === "rejected" || e?.code === "cancelled" || e?.code === "timeout"
+      ? "Cancelled. Nothing was erased." : describe(e));
+  } finally {
+    btns.forEach((b) => { b.disabled = false; });
   }
 }
 
@@ -1253,6 +1300,9 @@ function init() {
   $("send-form").addEventListener("submit", onSend);
   $("btn-status").addEventListener("click", refreshStatus);
   $("btn-net").addEventListener("click", onNetworkSwitch);
+  $("mainnet-banner").addEventListener("click", hideMainnetNotice);
+  $("btn-erase-wallet").addEventListener("click", () => onErase(false));
+  $("btn-factory-reset").addEventListener("click", () => onErase(true));
   $("btn-scan").addEventListener("click", onScan);
   $("wifi-list").addEventListener("change", (e) => { if (e.target.value) $("wifi-ssid").value = e.target.value; });
   $("wifi-form").addEventListener("submit", onWifiSubmit);

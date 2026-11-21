@@ -285,6 +285,20 @@
                 after a reload. Bluetooth stays the normal way to connect.</p>
             </div>
             <div class="dev-item">
+              <h3>Reset</h3>
+              <div id="reset-box" class="hidden">
+                <div class="row wrap">
+                  <button id="btn-erase-wallet" class="ghost small danger" type="button">Erase wallet</button>
+                  <button id="btn-factory-reset" class="ghost small danger" type="button">Factory reset</button>
+                </div>
+                <p class="muted small">Erase wallet deletes the key from Fuchey. Factory reset also clears Wi-Fi,
+                  weather, settings, Bluetooth pairings and wardrobe items. Fuchey asks you to <b>hold B1 for
+                  3 seconds</b>, then restarts. Without your recovery words, the money in the wallet is lost.</p>
+              </div>
+              <p id="reset-none" class="muted small">Connect Fuchey to erase or reset it.</p>
+              <p id="reset-msg" class="small hidden"></p>
+            </div>
+            <div class="dev-item">
               <h3>Characters</h3>
               <label class="check"><input type="checkbox" id="dev-all-chars"> Show every character</label>
               <p class="muted small">For testing: the Wardrobe offers every marketplace character Fuchey has art

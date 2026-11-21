@@ -371,6 +371,11 @@ export class FucheyDevice extends EventTarget {
     return this.request("recovery_cancel", {}, { timeoutMs: 3000 });
   }
 
+  /** Erase the wallet, or everything (factory). Fuchey needs B1 held 3 s, then restarts. */
+  erase(factory, onEvent) {
+    return this.request(factory ? "factory_reset" : "erase_wallet", {}, { timeoutMs: 45000, onEvent });
+  }
+
   /** Ask Fuchey to switch devnet/mainnet. Applied only after B1 on the device. */
   setNetwork(network, onEvent) {
     return this.request("set_network", { network }, { timeoutMs: 45000, onEvent });

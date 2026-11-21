@@ -501,3 +501,4 @@ label.switch input:checked::after { transform: translateX(18px); background: #ff
 label.switch input:focus-visible { outline: 3px solid var(--orange); outline-offset: 2px; }
 button.about-version { margin-top: 6px; padding: 0; border: 0; background: none; box-shadow: none; font: 400 11px/1.4 var(--mono); color: var(--ink-3); cursor: default; }
 button.about-version:hover { background: none; }
+button.danger { color: var(--red); border-color: var(--red); }
