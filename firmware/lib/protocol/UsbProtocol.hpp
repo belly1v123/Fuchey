@@ -181,6 +181,10 @@ private:
     void cmd_set_network(uint32_t id, cJSON* req);
     static void network_worker(void* arg);
     static void wifi_worker(void* arg);
+    // Erase wallet / factory reset: Fuchey shows a red screen and acts only
+    // after B1 is held for 3 s; then it restarts.
+    void cmd_erase(uint32_t id, bool factory);
+    static void erase_worker(void* arg);
     void cmd_wallet_create_start(uint32_t id, cJSON* req);
     void cmd_wallet_create_state(uint32_t id);
     void cmd_wallet_create_tap(uint32_t id, cJSON* req);

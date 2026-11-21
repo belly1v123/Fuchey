@@ -12,6 +12,8 @@
 #include "../wearables/ItemStore.hpp"
 #include "../wearables/Wardrobe.hpp"
 #include "esp_random.h"
+#include "esp_system.h"
+#include "nvs_flash.h"
 #include "cJSON.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -70,6 +72,7 @@ bool UsbProtocol::ble_allowed(const char* cmd) {
         "char_begin", "char_chunk", "char_end", "char_list", "char_delete",
         "recovery_start", "recovery_tap", "recovery_cancel",
         "wallet_create_start", "wallet_create_state", "wallet_create_tap", "wallet_create_cancel",
+        "erase_wallet", "factory_reset",
     };
     for (const char* a : kAllowed) {
         if (strcmp(cmd, a) == 0) return true;
@@ -239,6 +242,10 @@ bool UsbProtocol::handle_line_impl(const char* line) {
         cmd_char_list(id);
     } else if (strcmp(cmd, "char_delete") == 0) {
         cmd_char_delete(id, req);
+    } else if (strcmp(cmd, "erase_wallet") == 0) {
+        cmd_erase(id, false);
+    } else if (strcmp(cmd, "factory_reset") == 0) {
+        cmd_erase(id, true);
     } else if (strcmp(cmd, "get_settings") == 0) {
         cmd_get_settings(id);
     } else if (strcmp(cmd, "set_setting") == 0) {
@@ -274,6 +281,7 @@ void UsbProtocol::cmd_hello(uint32_t id) {
     if (m_rc) cJSON_AddItemToArray(caps, cJSON_CreateString("recovery_grid"));
     if (m_create) cJSON_AddItemToArray(caps, cJSON_CreateString("wallet_create"));
     if (on_ble()) cJSON_AddItemToArray(caps, cJSON_CreateString("wifi_confirm"));
+    cJSON_AddItemToArray(caps, cJSON_CreateString("reset_v1"));
     if (m_settings) cJSON_AddItemToArray(caps, cJSON_CreateString("network_switch"));
     if (item_store().mounted()) {
         cJSON_AddItemToArray(caps, cJSON_CreateString("wardrobe_v1"));
@@ -408,6 +416,87 @@ void UsbProtocol::cmd_set_wifi(uint32_t id, cJSON* req) {
         return;
     }
     send(reply(id, true));   // connection result: poll get_status
+}
+
+// ─── Erase wallet / factory reset (hold B1 3 s on Fuchey) ──
+namespace {
+struct EraseJob {
+    UsbProtocol* self;
+    uint32_t     id;
+    bool         factory;
+    bool         ble;
+};
+}
+
+void UsbProtocol::cmd_erase(uint32_t id, bool factory) {
+    if (!factory && !m_core.get_address()) {
+        send_error(id, "no_wallet");
+        return;
+    }
+    bool expected = false;
+    if (!m_busy.compare_exchange_strong(expected, true)) {
+        send_error(id, "busy", "another request is pending");
+        return;
+    }
+    auto* job = new EraseJob{this, id, factory, m_from == Transport::Ble};
+    if (xTaskCreate(erase_worker, "erase_task", 6144, job, SIGN_WORKER_PRIO, nullptr) != pdPASS) {
+        delete job;
+        m_busy.store(false);
+        send_error(id, "failed", "out of memory");
+    }
+}
+
+void UsbProtocol::erase_worker(void* arg) {
+    auto* job = static_cast<EraseJob*>(arg);
+    UsbProtocol* self = job->self;
+    const uint32_t id = job->id;
+    const bool factory = job->factory;
+    bind_worker(job->ble);
+    delete job;
+    {
+        cJSON* evt = cJSON_CreateObject();
+        cJSON_AddNumberToObject(evt, "id", id);
+        cJSON_AddStringToObject(evt, "event", "awaiting_confirmation");
+        cJSON_AddNumberToObject(evt, "timeout_ms", WalletManager::CONFIRM_TIMEOUT_MS);
+        send(evt);
+    }
+    Events::TxSummary summary{};
+    summary.kind = factory ? Events::ConfirmKind::FACTORY_RESET : Events::ConfirmKind::ERASE_WALLET;
+    if (auto addr = self->m_core.get_address()) {
+        strncpy(summary.recipient, addr->c_str(), sizeof(summary.recipient) - 1);
+    }
+    const SignStatus st = self->m_manager.request_confirmation(summary,
+                                                               WalletManager::CONFIRM_TIMEOUT_MS);
+    if (st != SignStatus::APPROVED) {
+        const char* code = st == SignStatus::REJECTED  ? "rejected"
+                         : st == SignStatus::CANCELLED ? "cancelled"
+                         : st == SignStatus::TIMED_OUT ? "timeout"
+                         : st == SignStatus::BUSY      ? "busy" : "failed";
+        send_error(id, code, "nothing was erased");
+        unbind_worker();
+        self->m_busy.store(false);
+        vTaskDelete(nullptr);
+        return;
+    }
+
+    ESP_LOGW(TAG, "%s approved with B1 hold", factory ? "FACTORY RESET" : "ERASE WALLET");
+    bool ok = self->m_core.factory_reset() == WalletResult::OK;   // wallet key only
+    if (ok && factory) {
+        if (item_store().mounted()) ok = item_store().format_all();
+    }
+    {
+        cJSON* obj = reply(id, ok);
+        if (!ok) cJSON_AddStringToObject(obj, "err", "failed");
+        cJSON_AddBoolToObject(obj, "restarting", true);
+        send(obj);
+    }
+    vTaskDelay(pdMS_TO_TICKS(800));   // let the reply leave (USB / Bluetooth)
+    if (factory) {
+        // Wi-Fi, weather, settings, network choice and Bluetooth pairings.
+        const esp_err_t err = nvs_flash_erase();
+        ESP_LOGW(TAG, "NVS erased: %s", esp_err_to_name(err));
+    }
+    esp_restart();
 }
 
 void UsbProtocol::wifi_worker(void* arg) {

@@ -67,6 +67,8 @@ enum class ConfirmKind : uint8_t {
     NETWORK_SWITCH = 2,  // Companion app asks to switch devnet/mainnet (mainnet = target)
     RESTORE_WALLET = 3,  // Save a wallet restored via the grid (recipient = its address)
     WIFI_CHANGE    = 4,  // Join a Wi-Fi network asked for over Bluetooth (recipient = SSID)
+    ERASE_WALLET   = 5,  // App asks to erase the wallet (recipient = its address). Hold B1 3 s.
+    FACTORY_RESET  = 6,  // App asks to erase everything (recipient = address or ""). Hold B1 3 s.
 };
 
 struct TxSummary {

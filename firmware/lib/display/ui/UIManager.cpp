@@ -310,6 +310,7 @@ void UIManager::process_event(const Events::Event& evt) {
             m_confirm.rent[sizeof(m_confirm.rent) - 1] = '\0';
             m_tx_pending_accept = false;
             m_tx_press_start_ms = 0;
+            m_erase_hold_start_ms = 0;
             ESP_LOGI(TAG, "Confirm request #%lu received — showing confirmation",
                      static_cast<unsigned long>(m_confirm.request_id));
             set_screen(UIScreen::TX_CONFIRM);
@@ -1186,6 +1187,10 @@ void UIManager::render_tx_confirm() {
         render_wifi_confirm();
         return;
     }
+    if (confirm_is_erase()) {
+        render_erase_confirm();
+        return;
+    }
 
     char buf[48];
     snprintf(buf, sizeof(buf), "SEND %s?", m_confirm.asset);
@@ -1419,6 +1424,45 @@ void UIManager::render_network_confirm() {
     m_display.draw_text_centered(186, "Requested by the Fuchey app", Display::FontSize::SMALL, TFT_GRAY);
     m_display.draw_hline(0, 214, Display::WIDTH, TFT_GRAY);
     m_display.draw_text_centered(222, "B1 tap:SWITCH  2x/hold:NO", Display::FontSize::SMALL, TFT_GRAY);
+}
+
+namespace {
+constexpr uint32_t ERASE_HOLD_MS = 3000;
+}
+
+bool UIManager::confirm_is_erase() const {
+    return m_confirm.kind == Events::ConfirmKind::ERASE_WALLET ||
+           m_confirm.kind == Events::ConfirmKind::FACTORY_RESET;
+}
+
+// Erase wallet / factory reset: red warning, B1 held 3 s fills the bar.
+void UIManager::render_erase_confirm() {
+    const bool factory = m_confirm.kind == Events::ConfirmKind::FACTORY_RESET;
+    m_display.draw_text_centered(8, factory ? "FACTORY RESET?" : "ERASE WALLET?",
+                                 Display::FontSize::MEDIUM, Colors::RED);
+    m_display.draw_hline(0, 30, Display::WIDTH, TFT_GRAY);
+    int y = 40;
+    if (m_confirm.recipient[0]) {
+        m_display.draw_text_centered(y, "Deletes this wallet:", Display::FontSize::SMALL, TFT_SILVER);
+        draw_address_rows(m_display, y + 16, m_confirm.recipient, TFT_CYAN);
+        y += 16 + 3 * 18 + 4;
+    } else {
+        y += 10;
+    }
+    m_display.draw_text_centered(y, "No recovery words =", Display::FontSize::SMALL, Colors::YELLOW);
+    m_display.draw_text_centered(y + 14, "money lost forever.", Display::FontSize::SMALL, Colors::YELLOW);
+    if (factory) {
+        m_display.draw_text_centered(y + 32, "Also Wi-Fi, settings,", Display::FontSize::SMALL, TFT_SILVER);
+        m_display.draw_text_centered(y + 46, "pairings and items.", Display::FontSize::SMALL, TFT_SILVER);
+    }
+    uint32_t pct = 0;
+    if (m_erase_hold_start_ms) {
+        const uint32_t now = static_cast<uint32_t>(esp_timer_get_time() / 1000);
+        pct = std::min<uint32_t>(100, (now - m_erase_hold_start_ms) * 100 / ERASE_HOLD_MS);
+        m_display.draw_progress_bar(20, 190, 200, 12, static_cast<uint8_t>(pct), Colors::RED);
+    }
+    m_display.draw_hline(0, 214, Display::WIDTH, TFT_GRAY);
+    m_display.draw_text_centered(222, "HOLD B1 3s:ERASE  2x:NO", Display::FontSize::SMALL, TFT_GRAY);
 }
 
 // Wi-Fi asked for over Bluetooth: show the network name, join only on B1.
@@ -2434,7 +2478,28 @@ void UIManager::run() {
             // B1 double/long = reject. B2/B3/B4 ignored here.
             // Console-injected buttons may reject but can NEVER approve:
             // only the physical GPIO driver produces an accepted tap.
-            if (m_current_screen == UIScreen::TX_CONFIRM) {
+            if (m_current_screen == UIScreen::TX_CONFIRM && confirm_is_erase()) {
+                // Erase: only a physical B1 held for 3 s erases; double
+                // press cancels. Console input can cancel, never erase.
+                if (btn.id == ButtonId::B1_TX_BACK) {
+                    if (btn.event == ButtonEvent::DOUBLE_PRESS) {
+                        m_erase_hold_start_ms = 0;
+                        reject_transaction();
+                    } else if (btn.from_console) {
+                        if (btn.event == ButtonEvent::LONG_PRESS) {
+                            m_erase_hold_start_ms = 0;
+                            reject_transaction();
+                        }
+                    } else if (btn.event == ButtonEvent::PRESS) {
+                        m_erase_hold_start_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000);
+                        if (m_erase_hold_start_ms == 0) m_erase_hold_start_ms = 1;
+                        request_redraw();
+                    } else if (btn.event == ButtonEvent::RELEASE) {
+                        m_erase_hold_start_ms = 0;   // let go too early: start again
+                        request_redraw();
+                    }
+                }
+            } else if (m_current_screen == UIScreen::TX_CONFIRM) {
                 if (btn.id == ButtonId::B1_TX_BACK && btn.from_console) {
                     if (btn.event == ButtonEvent::DOUBLE_PRESS ||
                         btn.event == ButtonEvent::LONG_PRESS) {
@@ -2584,6 +2649,18 @@ void UIManager::run() {
         // Buzzer pattern keeps sounding even if the user leaves the view.
         if (m_buzzer && m_buzz.is_active()) {
             m_buzz.tick(static_cast<uint32_t>(esp_timer_get_time() / 1000), *m_buzzer);
+        }
+
+        // Erase hold: approve once B1 has been held for 3 s; redraw the bar.
+        if (m_current_screen == UIScreen::TX_CONFIRM && confirm_is_erase() && m_erase_hold_start_ms) {
+            const uint32_t now = static_cast<uint32_t>(esp_timer_get_time() / 1000);
+            if (now - m_erase_hold_start_ms >= ERASE_HOLD_MS) {
+                m_erase_hold_start_ms = 0;
+                approve_transaction();
+            } else if (now - m_erase_last_draw_ms >= 200) {
+                m_erase_last_draw_ms = now;
+                request_redraw();
+            }
         }
 
         // Deferred TX accept — a clean single tap was confirmed (no double/long press)

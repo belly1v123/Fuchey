@@ -160,6 +160,9 @@ private:
     bool        m_tx_pending_accept{false};
     uint32_t    m_tx_accept_deadline_ms{0};
     uint32_t    m_tx_press_start_ms{0};
+    // Erase / factory reset: B1 must be held 3 s (0 = not holding).
+    uint32_t    m_erase_hold_start_ms{0};
+    uint32_t    m_erase_last_draw_ms{0};
 
     // Setup wizard
     bool        m_setup_needed{false};
@@ -252,6 +255,8 @@ private:
     void render_network_confirm();
     void render_restore_confirm();
     void render_wifi_confirm();
+    void render_erase_confirm();
+    bool confirm_is_erase() const;
     // Create-wallet session (shared with UsbProtocol).
     WalletCreateSession* m_create{nullptr};
     uint32_t    m_create_result_ms{0};
