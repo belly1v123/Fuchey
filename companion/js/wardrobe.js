@@ -47,7 +47,7 @@ const wr = {
   installed: new Map(),  // id → { slot, crc }, wr.character's items on Fuchey
   filter: "all",         // item grid: "all" or a slot
   chain: null,           // { wearables, characters, assets } from the last chain read
-  ownedChars: new Set([CHARACTER]),
+  ownedChars: new Set(),
   packs: {},             // id → { file } that this page can send (packs/index.json)
   devPacks: new Map(),   // id → { crc } installed on Fuchey (char_list)
   art: new Map(),        // character id → loaded base Image (or null while loading / failed)
@@ -99,12 +99,14 @@ function charInfo(id) {
 }
 const charName = (id) => charInfo(id).name || id;
 
-// Characters to offer: the Yeti, every owned one (greyed out until Fuchey has
-// art for it), whatever Fuchey shows now and, with the developer switch,
-// every published one Fuchey has art for.
+// Characters to offer: every one the wallets own as an NFT (greyed out until
+// Fuchey has art for it), what Fuchey shows now if it's owned and, with the
+// developer switch, every published one Fuchey has art for (and the Yeti).
+const showsOwned = () => wr.ownedChars.has(wr.character) || devAll();
 function pickable() {
   const all = wr.chain?.characters ?? [];
-  const ids = new Set([CHARACTER, wr.character]);
+  const ids = new Set(showsOwned() ? [wr.character] : []);
+  if (devAll()) ids.add(CHARACTER);
   for (const c of all) if (wr.ownedChars.has(c.id) || (devAll() && hasArt(c.id))) ids.add(c.id);
   const order = (id) => { const i = all.findIndex((c) => c.id === id); return id === CHARACTER ? -1 : i < 0 ? 1e6 : i; };
   return [...ids].sort((a, b) => order(a) - order(b));
@@ -318,7 +320,12 @@ function itemTile(o) {
 
 function render() {
   const name = charName(wr.character);
-  $("wr-title").textContent = name;
+  // No owned character NFT: show an empty state, not Fuchey's built-in Yeti.
+  const mine = showsOwned();
+  $("wr-title").textContent = mine ? name : "No character yet";
+  $("wr-preview").closest(".wr-stage").classList.toggle("hidden", !mine);
+  $("wr-worn").classList.toggle("hidden", !mine);
+  $("wr-nochar").classList.toggle("hidden", mine);
   $("wr-preview").setAttribute("aria-label", `What ${name} is wearing`);
   renderCharacters();
   drawLook($("wr-preview"), wornItems());
@@ -744,7 +751,7 @@ export function onConnected(info, network) {
   wr.canSwitch = info.caps.includes("characters_v1");
   wr.character = CHARACTER;
   wr.chain = null;
-  wr.ownedChars = new Set([CHARACTER]);
+  wr.ownedChars = new Set();
   wr.devPacks = new Map();
   wr.owned = new Map();
   wr.collection = null;

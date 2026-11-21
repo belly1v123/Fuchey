@@ -127,6 +127,11 @@
             <div id="wr-chars" class="wr-chars hidden" role="group" aria-label="Character on Fuchey"></div>
             <div class="wr-stage"><canvas id="wr-preview" class="wr-preview" width="580" height="580"
               aria-label="What Yeti is wearing"></canvas></div>
+            <div id="wr-nochar" class="wr-nochar hidden">
+              <p>You don't own a Fuchey character NFT yet.</p>
+              <p class="muted small">Characters you buy on fuchey.xyz with this Fuchey's wallet (or a linked wallet) show up here. Until then Fuchey shows its built-in pet.</p>
+              <a href="https://fuchey.xyz" target="_blank" rel="noopener">Open the shop</a>
+            </div>
             <div id="wr-worn" class="wr-worn" aria-label="Worn now"></div>
             <p id="wr-status" class="muted small center"></p>
           </div>
@@ -306,16 +311,16 @@
             </div>
           </div>
         </section>
-        <details class="card log">
-          <summary>Device log</summary>
-          <pre id="log"></pre>
-        </details>
-        <section class="card">
+        <section class="card about-card">
           <h2>About</h2>
           <p class="muted small">Fuchey companion — talks to your Fuchey over Bluetooth. Every
             signature, network switch and new wallet is approved on the device itself.</p>
           <button id="about-version" class="about-version" type="button">Version 1.0 (build 2026.11)</button>
         </section>
+        <details class="card log" open>
+          <summary>Device log</summary>
+          <pre id="log"></pre>
+        </details>
       </div>
     </main>
 

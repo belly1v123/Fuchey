@@ -151,7 +151,8 @@ export function ownedCharacters(assets, characters, network) {
     const e = c.nft?.[network];
     if (e?.collection && (e.status === undefined || e.status === "minted")) index.set(e.collection, c.id);
   }
-  const ids = new Set([CHARACTER]);
+  // Only characters the wallets own as NFTs; the built-in Yeti doesn't count.
+  const ids = new Set();
   for (const a of assets) if (index.has(a.collection)) ids.add(index.get(a.collection));
   return ids;
 }

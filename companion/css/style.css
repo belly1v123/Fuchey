@@ -329,6 +329,8 @@ details.fold summary .count { margin-left: auto; margin-right: 10px; color: var(
 
 /* ── Wardrobe ──────────────────────────────────────────── */
 .wr-hero { display: grid; gap: 12px; }
+.wr-nochar { display: grid; gap: 8px; justify-items: center; text-align: center; padding: 32px 12px; }
+.wr-nochar.hidden { display: none; }
 .wr-hero h2 { margin: 0; }
 .wr-hero p { margin: 0; }
 .wr-stage {
@@ -472,7 +474,13 @@ label.check input { width: auto; accent-color: var(--orange); }
   #setup { grid-template-columns: 1fr 1fr; align-items: start; }
   #setup > .card:first-child { grid-column: 1 / -1; }
   #tab-settings { grid-template-columns: 1fr 1fr; align-items: start; }
-  #tab-settings .log { grid-column: 1 / -1; order: 10; }
+  /* Developer options on the left; About and the device log on the right. */
+  #tab-settings:not(:has(> #dev-card.hidden)) { grid-template-rows: auto 1fr; }
+  #tab-settings > #dev-card { grid-column: 1; grid-row: 1 / span 2; }
+  #tab-settings > .about-card, #tab-settings > .log { grid-column: 2; }
+  #tab-settings > .log pre { height: calc(100vh - 340px); max-height: none; min-height: 240px; }
+  #tab-settings:has(> #dev-card.hidden) > .about-card,
+  #tab-settings:has(> #dev-card.hidden) > .log { grid-column: auto; }
   #tab-device > p.center, #tab-wardrobe > p.center { margin-top: 30vh; font-size: 15px; }
 
   /* Sheets become centred dialogs. */

@@ -342,6 +342,9 @@ function renderConnected() {
   }
   const canRecover = Array.isArray(info.caps) && info.caps.includes("recovery_grid");
   $("recovery").classList.toggle("hidden", !canRecover);
+  // With a wallet, "Check my words" is a developer tool. Without one, the
+  // card is how a new user creates or restores a wallet, so it always shows.
+  $("recovery").classList.toggle("dev-only", info.has_wallet);
   const canCreate = Array.isArray(info.caps) && info.caps.includes("wallet_create");
   $("rec-title").textContent = info.has_wallet ? "Recovery words" : "Set up a wallet";
   $("rec-summary").textContent = info.has_wallet
