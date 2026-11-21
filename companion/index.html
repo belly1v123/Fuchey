@@ -18,6 +18,7 @@
         <img class="mark" src="img/fuchey-logo.png" alt="">
         <span class="brand-name">Fuchey</span>
       </div>
+      <h1 id="page-title" class="page-title">Wallet</h1>
       <div class="conn">
         <span id="net-badge" class="badge hidden"></span>
         <button id="btn-disconnect" class="chip hidden" title="Disconnect">
@@ -56,6 +57,7 @@
       <!-- ── Wallet tab ───────────────────────────────────── -->
       <div id="tab-wallet" class="tab-panel">
         <section id="wallet" class="hidden">
+          <div class="wallet-main">
           <div class="account">
             <div class="avatar" aria-hidden="true">F</div>
             <div class="account-text">
@@ -87,7 +89,7 @@
             </button>
           </div>
 
-          <h2 class="section-title">Tokens</h2>
+          <h2 class="section-title tokens-title">Tokens</h2>
           <div class="tokens">
             <div class="token">
               <img class="token-icon" src="img/sol.png" alt="" aria-hidden="true">
@@ -101,8 +103,11 @@
             </div>
           </div>
 
-          <h2 class="section-title">Activity</h2>
-          <div id="activity" class="activity"><p class="muted small">No activity yet.</p></div>
+          </div>
+          <div class="wallet-side">
+            <h2 class="section-title">Activity</h2>
+            <div id="activity" class="activity"><p class="muted small">No activity yet.</p></div>
+          </div>
           <p class="muted tiny" id="device-info"></p>
         </section>
       </div>
@@ -110,6 +115,7 @@
       <!-- ── Wardrobe tab ─────────────────────────────────── -->
       <div id="tab-wardrobe" class="tab-panel hidden">
         <section id="wardrobe" class="stack hidden">
+          <div class="wr-side">
           <div class="card wr-hero">
             <div class="row between">
               <h2 id="wr-title">Yeti</h2>
@@ -125,9 +131,6 @@
             <p id="wr-status" class="muted small center"></p>
           </div>
 
-          <div id="wr-filters" class="wr-filters" role="group" aria-label="Show"></div>
-          <div id="wr-items" class="wr-grid"></div>
-          <p id="wr-msg" class="small hidden"></p>
 
           <details id="collection" class="card fold hidden">
             <summary><span>My Fuchey collection</span><span id="col-count" class="count"></span></summary>
@@ -145,6 +148,12 @@
               Linking asks your wallet to sign a short message (no transaction). Wearables are only
               drawn on Fuchey; the NFTs never leave your wallet.</p>
           </details>
+          </div>
+          <div class="wr-main">
+            <div id="wr-filters" class="wr-filters" role="group" aria-label="Show"></div>
+            <div id="wr-items" class="wr-grid"></div>
+            <p id="wr-msg" class="small hidden"></p>
+          </div>
         </section>
         <p id="wardrobe-empty" class="muted small center">Connect your Fuchey to dress up its character.</p>
       </div>
@@ -242,7 +251,7 @@
 
       <!-- ── Settings tab ─────────────────────────────────── -->
       <div id="tab-settings" class="tab-panel hidden">
-        <section class="card">
+        <section class="card settings-rpc">
           <h2>RPC</h2>
           <label>Devnet RPC URL <input id="rpc-devnet" spellcheck="false"></label>
           <label>Mainnet RPC URL <input id="rpc-mainnet" spellcheck="false"></label>
@@ -271,6 +280,10 @@
 
     <!-- ── Bottom tabs ────────────────────────────────────── -->
     <nav class="tabbar" aria-label="Sections">
+      <div class="side-brand">
+        <img class="mark" src="img/fuchey-logo.png" alt="">
+        <span class="brand-name">Fuchey</span>
+      </div>
       <button class="tab active" data-tab="wallet">
         <svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M4 6a3 3 0 0 1 3-3h11v3h1a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H7a3 3 0 0 1-3-3V6Zm3-1a1 1 0 0 0 0 2h9V5H7Zm-1 3.8V18a1 1 0 0 0 1 1h12V8H7a3 3 0 0 1-1-.2ZM15 12h3v3h-3v-3Z"/></svg>
         Wallet
@@ -287,6 +300,7 @@
         <svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8Zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm-1.7-8h3.4l.5 2.6 1.6.9 2.5-.9 1.7 2.9-2 1.8v1.8l2 1.8-1.7 2.9-2.5-.9-1.6.9-.5 2.6h-3.4l-.5-2.6-1.6-.9-2.5.9-1.7-2.9 2-1.8V9.4l-2-1.8 1.7-2.9 2.5.9 1.6-.9.5-2.6Z"/></svg>
         Settings
       </button>
+      <p class="side-foot">Every signature is approved on the device.</p>
     </nav>
   </div>
 

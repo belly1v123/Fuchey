@@ -742,6 +742,7 @@ let currentTab = "wallet";
 function showTab(name) {
   currentTab = name;
   for (const t of document.querySelectorAll(".tab")) t.classList.toggle("active", t.dataset.tab === name);
+  $("page-title").textContent = name[0].toUpperCase() + name.slice(1);
   for (const n of ["wallet", "wardrobe", "device", "settings"]) $(`tab-${n}`).classList.toggle("hidden", n !== name);
   $("intro").classList.toggle("hidden", !!state.info || name !== "wallet");
 }

@@ -386,3 +386,101 @@ label.check input { width: auto; accent-color: var(--orange); }
 .wr-pick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .wr-wallet-btn { display: inline-flex; align-items: center; gap: 6px; }
 .wr-wallet-btn img { width: 18px; height: 18px; }
+
+/* ── Layout wrappers ───────────────────────────────────── */
+/* On a phone the wrappers vanish, so the page stays one column. */
+.wallet-main, .wallet-side, .wr-side, .wr-main { display: contents; }
+.wr-side > .wr-hero { order: 1; }
+.wr-main > .wr-filters { order: 2; }
+.wr-main > .wr-grid { order: 3; }
+.wr-main > #wr-msg { order: 4; }
+.wr-side > details { order: 5; }
+.side-brand, .side-foot, .page-title { display: none; }
+
+/* ── Desktop: sidebar + wide pages ─────────────────────── */
+@media (min-width: 960px) {
+  :root { --side: 248px; }
+  .app { max-width: none; margin: 0; padding-left: var(--side); }
+
+  /* The tab bar becomes a navy sidebar. */
+  .tabbar {
+    left: 0; top: 0; bottom: 0; transform: none; width: var(--side); max-width: none;
+    display: flex; flex-direction: column; gap: 4px; padding: 22px 14px;
+  }
+  .side-brand { display: flex; align-items: center; gap: 12px; padding: 0 10px 26px; color: #fff; }
+  .side-brand .mark { width: 44px; height: 44px; }
+  .side-brand .brand-name { font: 800 22px/1 var(--display); }
+  .tab {
+    display: flex; align-items: center; gap: 14px; padding: 13px 14px; border-radius: 4px 4px 4px 16px;
+    font: 600 15px/1 var(--display); text-transform: none; letter-spacing: 0; color: var(--sky);
+  }
+  .tab svg { flex: none; }
+  .tab:hover { background: rgba(142, 202, 230, .12); }
+  .tab.active { background: rgba(142, 202, 230, .14); color: #fff; }
+  .tab.active svg { color: var(--orange); }
+  .tab.active::before { top: 10px; bottom: 10px; left: 0; right: auto; width: 4px; height: auto; }
+  .side-foot {
+    display: block; margin: auto 0 0; padding: 14px 10px 0; border-top: 1px solid rgba(142, 202, 230, .2);
+    font: 500 11px/1.5 var(--mono); color: var(--sky); opacity: .8;
+  }
+
+  /* Header becomes a light top bar with the page title. */
+  .top {
+    background: var(--bg); color: var(--ink); padding: 22px 40px 14px;
+    border-bottom: 2px solid var(--navy);
+  }
+  .top .brand { display: none; }
+  .page-title { display: block; margin: 0; font: 800 28px/1 var(--display); }
+  .badge { border-color: var(--navy); color: var(--navy); }
+  .badge.devnet { color: var(--navy); }
+  .chip { background: var(--navy); color: #fff; }
+  .chip:hover { background: #0b4462; }
+  .chip .dot { background: var(--orange); }
+
+  main { padding: 28px 40px 48px; max-width: 1320px; width: 100%; gap: 20px; }
+  .empty { min-height: calc(100vh - 80px); }
+  .empty .logo { width: 200px; }
+
+  /* Wallet: balance, actions and tokens on the left, activity on the right. */
+  #wallet { grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr); gap: 24px; align-items: start; }
+  .wallet-main { display: grid; gap: 16px; }
+  .wallet-side {
+    display: grid; gap: 14px; align-content: start; position: sticky; top: 96px;
+    background: var(--card); border: var(--line); border-radius: var(--arc-lg); padding: 20px;
+  }
+  .wallet-side .section-title { margin: 0; }
+  .wallet-side .tx { border-width: 0 0 1px; border-color: rgba(2, 48, 71, .15); border-radius: 0; padding: 12px 2px; }
+  .wallet-side .tx:last-child { border-bottom: none; }
+  .wallet-side .tx:hover { background: var(--bg); }
+  .wallet-side .activity { gap: 0; }
+  #device-info { grid-column: 1 / -1; margin: 0; }
+  .balance-hero { text-align: left; padding: 40px 32px 30px; }
+  .balance-hero::before { left: 32px; transform: none; top: 22px; width: 56px; }
+  .bal-total { font-size: 52px; }
+  .actions { gap: 12px; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; }
+  .action { grid-template-columns: auto auto; justify-content: center; align-items: center; gap: 10px; padding: 14px 8px; font-size: 12px; }
+
+  /* Wardrobe: character on the left, items on the right. */
+  #wardrobe { grid-template-columns: 360px minmax(0, 1fr); gap: 24px; align-items: start; }
+  .wr-side, .wr-main { display: grid; gap: 16px; align-content: start; }
+  .wr-side { position: sticky; top: 96px; }
+  .wr-side > *, .wr-main > * { order: 0; }
+  .wr-preview { width: 260px; height: 260px; }
+  .wr-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+
+  /* Device and Settings: cards side by side. */
+  #setup { grid-template-columns: 1fr 1fr; align-items: start; }
+  #setup > .card:first-child { grid-column: 1 / -1; }
+  #tab-settings { grid-template-columns: 1fr 1fr; align-items: start; }
+  #tab-settings .log { grid-column: 1 / -1; order: 10; }
+  #tab-device > p.center, #tab-wardrobe > p.center { margin-top: 30vh; font-size: 15px; }
+
+  /* Sheets become centred dialogs. */
+  .sheet { align-items: center; padding-left: var(--side); }
+  .sheet-box {
+    max-width: 480px; border: var(--line); border-top: 8px solid var(--orange);
+    border-radius: var(--arc-lg); padding: 24px 24px 26px; animation-name: pop;
+  }
+  .toast { bottom: 32px; left: calc(50% + var(--side) / 2); }
+}
+@keyframes pop { from { transform: translateY(12px); opacity: .6; } to { transform: none; opacity: 1; } }
