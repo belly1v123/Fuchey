@@ -57,6 +57,19 @@ const char* ItemStore::err_name(Err e) {
 
 ItemStore::ItemStore() : m_lock(xSemaphoreCreateMutex()) {}
 
+bool ItemStore::format_all() {
+    Lock l(m_lock);
+    const esp_err_t err = esp_littlefs_format(LABEL);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "LittleFS format failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    m_gen.fetch_add(1);
+    m_pack_gen.fetch_add(1);
+    ESP_LOGW(TAG, "Item storage erased");
+    return true;
+}
+
 bool ItemStore::mount() {
     Lock l(m_lock);
     if (m_mounted) return true;

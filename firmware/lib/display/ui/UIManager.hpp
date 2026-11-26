@@ -46,7 +46,8 @@ enum class UIScreen {
     HID_REMOTE,
     RECOVERY,      // scrambled-grid phrase entry (driven by the companion app)
     WALLET_CREATE, // new wallet: words shown on device only, confirmed via app grid
-    HOME
+    HOME,
+    BLE_LINK       // Bluetooth link to the companion app: on/off, pair phone, forget
 };
 
 // Setup wizard stages (first-boot only)
@@ -159,6 +160,9 @@ private:
     bool        m_tx_pending_accept{false};
     uint32_t    m_tx_accept_deadline_ms{0};
     uint32_t    m_tx_press_start_ms{0};
+    // Erase / factory reset: B1 must be held 3 s (0 = not holding).
+    uint32_t    m_erase_hold_start_ms{0};
+    uint32_t    m_erase_last_draw_ms{0};
 
     // Setup wizard
     bool        m_setup_needed{false};
@@ -190,10 +194,22 @@ private:
     bool m_hid_started{false};
     bool m_hid_connected{false};
     uint8_t m_hid_index{0};
+    // Media Remote Bluetooth switch (row 4 on its screen, remembered in NVS).
+    bool m_hid_on{true};
     // Hold-B2-to-repeat state (PRESS arms, RELEASE disarms; see hid_tick).
     bool m_hid_repeating{false};
     uint8_t m_hid_repeat_row{0};
     uint32_t m_hid_repeat_next_ms{0};
+
+    // Bluetooth app link (BLE_LINK). Rows: 0 on/off, 1 pair phone, 2 forget.
+    // Pairing a new phone needs the code on screen + physical B1.
+    uint8_t  m_ble_index{0};
+    bool     m_ble_paused_for_hid{false};   // Media Remote borrowed the stack
+    int      m_ble_bonds{-1};
+    uint32_t m_ble_forget_armed_until_ms{0};
+    uint32_t m_ble_msg_until_ms{0};
+    char     m_ble_msg[32]{};
+    uint32_t m_ble_sig{0};                   // last drawn state (redraw on change)
 
     // HOME screen player (Pass_design bg + clock + animated Yeti overlay).
     SpritePlayer m_home_yeti;
@@ -238,6 +254,9 @@ private:
     void render_recovery();
     void render_network_confirm();
     void render_restore_confirm();
+    void render_wifi_confirm();
+    void render_erase_confirm();
+    bool confirm_is_erase() const;
     // Create-wallet session (shared with UsbProtocol).
     WalletCreateSession* m_create{nullptr};
     uint32_t    m_create_result_ms{0};
@@ -269,6 +288,12 @@ private:
     void handle_hid_button(const ButtonState& btn);
     void hid_send_row(uint8_t row);
     void hid_tick(uint32_t now_ms);
+    bool hid_bt_start();
+    void hid_bt_stop();
+    void render_ble();
+    void handle_ble_button(const ButtonState& btn);
+    void ble_tick(uint32_t now_ms);
+    void ble_message(const char* msg);
     void pomo_tick(uint32_t now_ms);
     void open_menu_index(uint8_t index);
     void open_wallet_tab(uint8_t tab);

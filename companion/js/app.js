@@ -38,6 +38,7 @@ const rpc = () => new Rpc(settings.get(state.network));
 
 // ── error text ────────────────────────────────────────────
 const DEVICE_ERRORS = {
+  usb_only: "This needs the USB cable. Plug Fuchey in and connect with USB, then try again.",
   rejected: "You rejected it on Fuchey. Nothing was signed or sent.",
   cancelled: "Request cancelled. Nothing was signed or sent.",
   timeout: "No answer on Fuchey within 30 s, so the request expired. Nothing was signed — press Send to try again.",
@@ -92,6 +93,56 @@ function log(line) {
   logEl.scrollTop = logEl.scrollHeight;
 }
 device.addEventListener("log", (e) => log(e.detail));
+
+// ── developer mode ────────────────────────────────────────
+// Like Android: Settings › About › tap the version 7 times to unlock
+// "Developer options", then switch Developer mode on/off there. Network
+// switch, RPC, computer location and USB connect live behind it.
+const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* ignore */ } };
+const DEV = { unlocked: "fuchey.dev.unlocked", on: "fuchey.dev.on", usb: "fuchey.dev.usb", loc: "fuchey.dev.loc" };
+const devOn = () => lsGet(DEV.on) === "1";
+// USB is a developer option, unless this browser has no Bluetooth at all.
+const usbAllowed = () => FucheyDevice.supported() &&
+  (!FucheyDevice.bleSupported() || (devOn() && lsGet(DEV.usb) === "1"));
+const usbLabel = () => (FucheyDevice.bleSupported() ? "or connect with the USB cable" : "Connect");
+
+function applyDev() {
+  const on = devOn();
+  document.body.classList.toggle("dev", on);
+  document.body.classList.toggle("dev-usb", usbAllowed());
+  document.body.classList.toggle("dev-loc", on && lsGet(DEV.loc) === "1");
+  $("dev-card").classList.toggle("hidden", lsGet(DEV.unlocked) !== "1");
+  $("dev-on").checked = on;
+  $("dev-usb").checked = lsGet(DEV.usb) === "1";
+  $("dev-loc").checked = lsGet(DEV.loc) === "1";
+  document.dispatchEvent(new Event("fuchey-dev"));
+}
+
+let devTaps = 0;
+let devTapTimer = null;
+function onVersionTap() {
+  if (lsGet(DEV.unlocked) === "1") {
+    toast(devOn() ? "Developer mode is on" : "Developer options are already unlocked");
+    return;
+  }
+  devTaps += 1;
+  clearTimeout(devTapTimer);
+  devTapTimer = setTimeout(() => { devTaps = 0; }, 3000);
+  const left = 7 - devTaps;
+  if (left > 0) {
+    if (devTaps >= 3) toast(`${left} more tap${left === 1 ? "" : "s"} to turn on developer mode`);
+    return;
+  }
+  devTaps = 0;
+  lsSet(DEV.unlocked, "1");
+  lsSet(DEV.on, "1");
+  lsSet(DEV.usb, "1");
+  lsSet(DEV.loc, "1");
+  applyDev();
+  toast("Developer mode is on");
+  log("— developer mode on");
+}
 
 // ── connection ────────────────────────────────────────────
 // Remember an explicit Disconnect so a reload doesn't reconnect behind
@@ -159,14 +210,65 @@ async function connect(port = null) {
   } finally {
     setConnecting(false);
     $("btn-connect").disabled = false;
-    $("btn-connect").textContent = "Connect Fuchey";
+    $("btn-connect").textContent = usbLabel();
+  }
+}
+
+// Bluetooth (main link): pick Fuchey in Chrome's Bluetooth list, pair once with
+// the code on Fuchey's screen + B1. Everything works over it; money,
+// network and Wi-Fi changes still need B1 on Fuchey.
+async function connectBle() {
+  log("— Bluetooth: opening the device list…");
+  if ($("btn-connect-ble").disabled) return;
+  if (state.info) {
+    showResult(false, "Fuchey is already connected with the USB cable. Press Disconnect first, then connect with Bluetooth.");
+    return;
+  }
+  $("btn-connect-ble").disabled = true;
+  $("result").classList.add("hidden");
+  connectCancelled = false;
+  try {
+    await device.connectBle((text) => setConnecting(true, text));
+    log("— Bluetooth link ready, saying hello…");
+    const info = await device.hello(15000);
+    if (info.proto !== 1) throw new Error(`Unsupported protocol v${info.proto}; update the page or firmware.`);
+    // Fuchey decides what works over Bluetooth (its caps): everything except
+    // creating or restoring a wallet, which needs the USB cable.
+    state.info = info;
+    state.network = info.network;
+    renderConnected();
+    log("— connected with Bluetooth");
+    await refreshBalances();
+  } catch (e) {
+    log(`— Bluetooth error: ${e?.name || ""} ${e?.message || e}`);
+    if (/globally disabled|blocked|not allowed/i.test(e?.message || "")) {
+      showResult(false, "This browser has Bluetooth for websites switched off (Brave does this by default). " +
+        "Use Chrome or Edge, or in Brave open brave://flags, turn on \"Web Bluetooth API\", and restart Brave.");
+    } else if (e?.name === "NotFoundError" && /adapter|radio|not available/i.test(e?.message || "")) {
+      showResult(false, "This computer's Bluetooth is off or missing. Turn Bluetooth on in Windows settings, then try again.");
+    } else if (e?.name === "NotFoundError") {
+      showResult(false, "No Fuchey picked. If Fuchey wasn't in the list: on Fuchey open Menu › Bluetooth, check it says ON, choose Pair phone, then try again.");
+    } else if (e?.name === "SecurityError" || e?.name === "NotAllowedError") {
+      showResult(false, "Chrome blocked Bluetooth for this page. Open the page at http://localhost:8765 in Chrome or Edge and try again.");
+    }
+    else if (connectCancelled) log("— Bluetooth connect cancelled");
+    else if (e?.code === "pairing_failed") {
+      showResult(false, "Pairing didn't finish. On Fuchey open Menu › Bluetooth › Pair phone, then try again.");
+    } else {
+      showResult(false, `Could not connect with Bluetooth: ${describe(e)}. ` +
+        "Check Bluetooth is on and Fuchey is in pair mode (Menu › Bluetooth › Pair phone), then try again.");
+    }
+    await device.disconnect();
+  } finally {
+    setConnecting(false);
+    $("btn-connect-ble").disabled = false;
   }
 }
 
 // Reconnect to an already-allowed Fuchey without a click (page load,
 // replug). Skipped after an explicit Disconnect in this tab.
 async function autoReconnect(delayMs = 0) {
-  if (!FucheyDevice.supported() || state.info || autoPref.off) return;
+  if (!usbAllowed() || state.info || autoPref.off) return;
   const port = await FucheyDevice.knownPort().catch(() => null);
   if (!port) return;
   if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
@@ -192,12 +294,24 @@ device.addEventListener("disconnect", (e) => {
 // A previously allowed Fuchey was plugged back in. Don't auto-connect
 // (opening the port can restart it) — just say it's there.
 navigator.serial?.addEventListener("connect", () => {
-  if (state.info) return;
+  if (state.info || !usbAllowed()) return;
   if (autoPref.off) { $("plug-hint").classList.remove("hidden"); return; }
   // Just plugged in: give it time to boot (~7 s), then reconnect.
   $("plug-hint").classList.remove("hidden");
   autoReconnect(8000);
 });
+
+let mainnetNoticeNet = null;
+let mainnetNoticeTimer = null;
+function showMainnetNotice() {
+  $("mainnet-banner").classList.remove("hidden");
+  clearTimeout(mainnetNoticeTimer);
+  mainnetNoticeTimer = setTimeout(hideMainnetNotice, 6000);
+}
+function hideMainnetNotice() {
+  clearTimeout(mainnetNoticeTimer);
+  $("mainnet-banner").classList.add("hidden");
+}
 
 function renderConnected() {
   const { info, network } = state;
@@ -208,7 +322,11 @@ function renderConnected() {
   const badge = $("net-badge");
   badge.textContent = network.toUpperCase();
   badge.className = `badge ${network}`;
-  $("mainnet-banner").classList.toggle("hidden", network !== "mainnet");
+  // Mainnet warning pops up for a few seconds when Fuchey goes (or is
+  // found) on mainnet, then gets out of the way. The header badge stays.
+  if (network === "mainnet" && mainnetNoticeNet !== "mainnet") showMainnetNotice();
+  if (network !== "mainnet") hideMainnetNotice();
+  mainnetNoticeNet = network;
   $("wallet").classList.remove("hidden");
   $("wallet").classList.toggle("no-wallet", !info.has_wallet);
   $("device-empty").classList.add("hidden");
@@ -224,6 +342,9 @@ function renderConnected() {
   }
   const canRecover = Array.isArray(info.caps) && info.caps.includes("recovery_grid");
   $("recovery").classList.toggle("hidden", !canRecover);
+  // With a wallet, "Check my words" is a developer tool. Without one, the
+  // card is how a new user creates or restores a wallet, so it always shows.
+  $("recovery").classList.toggle("dev-only", info.has_wallet);
   const canCreate = Array.isArray(info.caps) && info.caps.includes("wallet_create");
   $("rec-title").textContent = info.has_wallet ? "Recovery words" : "Set up a wallet";
   $("rec-summary").textContent = info.has_wallet
@@ -239,6 +360,11 @@ function renderConnected() {
   recShow(false);
   const canNet = Array.isArray(info.caps) && info.caps.includes("network_switch");
   $("net-row").classList.toggle("hidden", !canNet);
+  $("net-none").classList.toggle("hidden", canNet);
+  const canReset = Array.isArray(info.caps) && info.caps.includes("reset_v1");
+  $("reset-box").classList.toggle("hidden", !canReset);
+  $("reset-none").classList.toggle("hidden", canReset);
+  $("btn-erase-wallet").classList.toggle("hidden", !info.has_wallet);
   $("net-current").textContent = network.toUpperCase();
   $("net-current").className = network === "mainnet" ? "error" : "note";
   $("btn-net").textContent = network === "mainnet" ? "Switch to DEVNET" : "Switch to MAINNET";
@@ -263,11 +389,16 @@ function renderDisconnected() {
   $("btn-connect").classList.remove("hidden");
   $("btn-disconnect").classList.add("hidden");
   $("net-badge").className = "badge hidden";
-  $("mainnet-banner").classList.add("hidden");
+  hideMainnetNotice();
+  mainnetNoticeNet = null;
   $("wallet").classList.add("hidden");
   $("send").classList.add("hidden");
   $("setup").classList.add("hidden");
   $("recovery").classList.add("hidden");
+  $("net-row").classList.add("hidden");
+  $("net-none").classList.remove("hidden");
+  $("reset-box").classList.add("hidden");
+  $("reset-none").classList.remove("hidden");
   wardrobe.onDisconnected();
   $("device-empty").classList.remove("hidden");
   closeSheet("sheet-send");
@@ -552,7 +683,11 @@ async function onWifiSubmit(ev) {
   const btn = $("btn-wifi");
   btn.disabled = true;
   try {
-    await device.setWifi(ssid, pass);
+    await device.setWifi(ssid, pass, (evt) => {
+      if (evt.event === "awaiting_confirmation") {
+        setMsg("wifi-msg", `Check Fuchey shows "${ssid}", then press B1 on Fuchey to join.`, true);
+      }
+    });
     $("wifi-pass").value = "";   // don't keep the secret in the page
     log(`— WiFi: sent "${ssid}" to Fuchey, waiting for it to join…`);
     setMsg("wifi-msg", `Connecting to "${ssid}"…`, true);
@@ -570,6 +705,30 @@ async function onWifiSubmit(ev) {
     setMsg("wifi-msg", describe(e));
   } finally {
     btn.disabled = false;
+  }
+}
+
+// ── erase wallet / factory reset (B1 held 3 s on the device) ──
+async function onErase(factory) {
+  const what = factory ? "FACTORY RESET Fuchey" : "ERASE the wallet on Fuchey";
+  const extra = factory ? "\n\nThis also clears Wi-Fi, weather, settings, Bluetooth pairings and wardrobe items." : "";
+  if (!window.confirm(`${what}?${extra}\n\nWithout your recovery words, the money in this wallet is gone for good.`)) return;
+  const btns = [$("btn-erase-wallet"), $("btn-factory-reset")];
+  btns.forEach((b) => { b.disabled = true; });
+  setMsg("reset-msg", "Asking Fuchey…", true);
+  try {
+    await device.erase(factory, (evt) => {
+      if (evt.event === "awaiting_confirmation") {
+        setMsg("reset-msg", "On Fuchey: hold B1 for 3 seconds to erase, or double-press B1 to cancel.", true);
+      }
+    });
+    setMsg("reset-msg", factory ? "Fuchey was reset and is restarting." : "Wallet erased. Fuchey is restarting.", true);
+    log(`— ${factory ? "factory reset" : "wallet erased"}; Fuchey is restarting`);
+  } catch (e) {
+    setMsg("reset-msg", e?.code === "rejected" || e?.code === "cancelled" || e?.code === "timeout"
+      ? "Cancelled. Nothing was erased." : describe(e));
+  } finally {
+    btns.forEach((b) => { b.disabled = false; });
   }
 }
 
@@ -685,6 +844,7 @@ let currentTab = "wallet";
 function showTab(name) {
   currentTab = name;
   for (const t of document.querySelectorAll(".tab")) t.classList.toggle("active", t.dataset.tab === name);
+  $("page-title").textContent = name[0].toUpperCase() + name.slice(1);
   for (const n of ["wallet", "wardrobe", "device", "settings"]) $(`tab-${n}`).classList.toggle("hidden", n !== name);
   $("intro").classList.toggle("hidden", !!state.info || name !== "wallet");
 }
@@ -1053,12 +1213,35 @@ function showResult(ok, text, txSig) {
 
 // ── wiring ────────────────────────────────────────────────
 function init() {
-  if (!FucheyDevice.supported()) {
-    $("unsupported").classList.remove("hidden");
-    $("btn-connect").disabled = true;
-  }
+  if (!FucheyDevice.supported()) $("btn-connect").disabled = true;
+  if (!FucheyDevice.supported() && !FucheyDevice.bleSupported()) $("unsupported").classList.remove("hidden");
   wardrobe.init({ device, rpc, log, describe });
   $("btn-connect").addEventListener("click", () => connect());
+  if (FucheyDevice.bleSupported()) {
+    // Bluetooth is the normal way to connect; USB is a developer option.
+    $("btn-connect-ble").classList.remove("hidden");
+    $("btn-connect-ble").addEventListener("click", () => connectBle());
+  } else {
+    $("btn-connect").className = "primary big usb-only";
+  }
+  $("btn-connect").textContent = usbLabel();
+  $("about-version").addEventListener("click", onVersionTap);
+  // Turning it off locks Developer options again (like Android): the card
+  // disappears until the version is tapped 7 times once more.
+  $("dev-on").addEventListener("change", (e) => {
+    if (e.target.checked) {
+      lsSet(DEV.on, "1");
+      toast("Developer mode is on");
+    } else {
+      for (const k of Object.values(DEV)) lsSet(k, null);
+      toast("Developer mode is off");
+      log("— developer mode off (tap the version 7 times to turn it back on)");
+    }
+    applyDev();
+  });
+  $("dev-usb").addEventListener("change", (e) => { lsSet(DEV.usb, e.target.checked ? "1" : null); applyDev(); });
+  $("dev-loc").addEventListener("change", (e) => { lsSet(DEV.loc, e.target.checked ? "1" : null); applyDev(); });
+  applyDev();
   $("btn-connect-cancel").addEventListener("click", async () => {
     connectCancelled = true;
     autoPref.off = true;                    // don't immediately auto-reconnect again
@@ -1120,6 +1303,9 @@ function init() {
   $("send-form").addEventListener("submit", onSend);
   $("btn-status").addEventListener("click", refreshStatus);
   $("btn-net").addEventListener("click", onNetworkSwitch);
+  $("mainnet-banner").addEventListener("click", hideMainnetNotice);
+  $("btn-erase-wallet").addEventListener("click", () => onErase(false));
+  $("btn-factory-reset").addEventListener("click", () => onErase(true));
   $("btn-scan").addEventListener("click", onScan);
   $("wifi-list").addEventListener("change", (e) => { if (e.target.value) $("wifi-ssid").value = e.target.value; });
   $("wifi-form").addEventListener("submit", onWifiSubmit);

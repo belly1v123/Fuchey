@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Fuchey Wallet</title>
-  <!-- Same fonts as fuchey.xyz; system fonts take over when offline. -->
+  <!-- Archivo + JetBrains Mono; system fonts take over when offline. -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Michroma&family=Sora:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body class="offline">
@@ -15,8 +15,10 @@
     <!-- ── Header ─────────────────────────────────────────── -->
     <header class="top">
       <div class="brand">
-        <img class="wordmark" src="img/fuchey-logo.png" alt="Fuchey">
+        <img class="mark" src="img/fuchey-logo.png" alt="">
+        <span class="brand-name">Fuchey</span>
       </div>
+      <h1 id="page-title" class="page-title">Wallet</h1>
       <div class="conn">
         <span id="net-badge" class="badge hidden"></span>
         <button id="btn-disconnect" class="chip hidden" title="Disconnect">
@@ -35,33 +37,27 @@
         A Fuchey was plugged in. Wait for its home screen, then press <b>Connect</b>.
       </section>
       <section id="unsupported" class="banner warn hidden">
-        This browser has no Web Serial. Open this page in desktop Chrome or Edge.
+        This browser can't talk to Fuchey (no Bluetooth or USB for websites). Open this page in Chrome or Edge.
       </section>
       <section id="result" class="banner hidden"></section>
 
       <!-- Not connected -->
       <section id="intro" class="empty">
-        <img class="wordmark" src="img/fuchey-logo.png" alt="Fuchey">
-        <p class="tagline">Hardware wallet · desk buddy</p>
+        <img class="logo" src="img/fuchey-logo.png" alt="Fuchey">
         <div id="connecting" class="connecting hidden" role="status" aria-live="polite">
           <div class="loader" aria-hidden="true"><i></i><i></i><i></i></div>
           <div class="connecting-title">Connecting to Fuchey</div>
           <div id="connecting-status" class="muted small">Opening the USB port…</div>
           <button id="btn-connect-cancel" class="ghost small" type="button">Cancel</button>
         </div>
-        <div class="steps">
-          <div class="step"><b>1</b>Plug Fuchey into this computer with a USB cable in its COM socket</div>
-          <div class="step"><b>2</b>Wait for the Yeti on its home screen</div>
-          <div class="step"><b>3</b>Press Connect and pick its port</div>
-        </div>
-        <button id="btn-connect" class="primary big">Connect Fuchey</button>
-        <p class="muted small">Every transaction is shown on Fuchey and signed only when you press
-          <b>B1</b>. Your keys never leave the device.</p>
+        <button id="btn-connect-ble" class="primary big hidden" type="button">Connect</button>
+        <button id="btn-connect" class="link small usb-only" type="button">or connect with the USB cable</button>
       </section>
 
       <!-- ── Wallet tab ───────────────────────────────────── -->
       <div id="tab-wallet" class="tab-panel">
         <section id="wallet" class="hidden">
+          <div class="wallet-main">
           <div class="account">
             <div class="avatar" aria-hidden="true">F</div>
             <div class="account-text">
@@ -93,7 +89,7 @@
             </button>
           </div>
 
-          <h2 class="section-title">Tokens</h2>
+          <h2 class="section-title tokens-title">Tokens</h2>
           <div class="tokens">
             <div class="token">
               <img class="token-icon" src="img/sol.png" alt="" aria-hidden="true">
@@ -107,8 +103,11 @@
             </div>
           </div>
 
-          <h2 class="section-title">Activity</h2>
-          <div id="activity" class="activity"><p class="muted small">No activity yet.</p></div>
+          </div>
+          <div class="wallet-side">
+            <h2 class="section-title">Activity</h2>
+            <div id="activity" class="activity"><p class="muted small">No activity yet.</p></div>
+          </div>
           <p class="muted tiny" id="device-info"></p>
         </section>
       </div>
@@ -116,6 +115,7 @@
       <!-- ── Wardrobe tab ─────────────────────────────────── -->
       <div id="tab-wardrobe" class="tab-panel hidden">
         <section id="wardrobe" class="stack hidden">
+          <div class="wr-side">
           <div class="card wr-hero">
             <div class="row between">
               <h2 id="wr-title">Yeti</h2>
@@ -127,13 +127,15 @@
             <div id="wr-chars" class="wr-chars hidden" role="group" aria-label="Character on Fuchey"></div>
             <div class="wr-stage"><canvas id="wr-preview" class="wr-preview" width="580" height="580"
               aria-label="What Yeti is wearing"></canvas></div>
+            <div id="wr-nochar" class="wr-nochar hidden">
+              <p>You don't own a Fuchey character NFT yet.</p>
+              <p class="muted small">Characters you buy on fuchey.xyz with this Fuchey's wallet (or a linked wallet) show up here. Until then Fuchey shows its built-in pet.</p>
+              <a href="https://fuchey.xyz" target="_blank" rel="noopener">Open the shop</a>
+            </div>
             <div id="wr-worn" class="wr-worn" aria-label="Worn now"></div>
             <p id="wr-status" class="muted small center"></p>
           </div>
 
-          <div id="wr-filters" class="wr-filters" role="group" aria-label="Show"></div>
-          <div id="wr-items" class="wr-grid"></div>
-          <p id="wr-msg" class="small hidden"></p>
 
           <details id="collection" class="card fold hidden">
             <summary><span>My Fuchey collection</span><span id="col-count" class="count"></span></summary>
@@ -151,6 +153,12 @@
               Linking asks your wallet to sign a short message (no transaction). Wearables are only
               drawn on Fuchey; the NFTs never leave your wallet.</p>
           </details>
+          </div>
+          <div class="wr-main">
+            <div id="wr-filters" class="wr-filters" role="group" aria-label="Show"></div>
+            <div id="wr-items" class="wr-grid"></div>
+            <p id="wr-msg" class="small hidden"></p>
+          </div>
         </section>
         <p id="wardrobe-empty" class="muted small center">Connect your Fuchey to dress up its character.</p>
       </div>
@@ -164,11 +172,6 @@
               <button id="btn-status" class="ghost small">Refresh</button>
             </div>
             <dl class="status" id="dev-summary"></dl>
-            <div id="net-row" class="net-row hidden">
-              <div><div class="muted small">Solana network</div><b id="net-current"></b></div>
-              <button id="btn-net" class="ghost small"></button>
-            </div>
-            <p id="net-msg" class="small hidden"></p>
           </section>
 
           <section class="card">
@@ -188,7 +191,7 @@
                 <label>Password
                   <input id="wifi-pass" type="password" autocomplete="new-password" maxlength="63">
                 </label>
-                <p class="muted small">Sent only to Fuchey over USB. This page never stores it, and Fuchey
+                <p class="muted small">Sent only to Fuchey. This page never stores it, and Fuchey
                   never sends it back.</p>
                 <button id="btn-wifi" class="primary" type="submit">Connect Fuchey to WiFi</button>
               </form>
@@ -208,7 +211,7 @@
                   <button id="btn-loc-search" class="ghost" type="submit">Search</button>
                 </div>
               </form>
-              <button id="btn-loc-here" class="ghost small" type="button">Use this computer's location</button>
+              <button id="btn-loc-here" class="ghost small loc-only" type="button">Use this computer's location</button>
               <p class="muted small">The coordinates go only to Fuchey (for weather). The name typed above is shown on Fuchey.</p>
               <div id="loc-results" class="results"></div>
             </div>
@@ -248,35 +251,85 @@
 
       <!-- ── Settings tab ─────────────────────────────────── -->
       <div id="tab-settings" class="tab-panel hidden">
-        <section class="card">
-          <h2>RPC</h2>
-          <label>Devnet RPC URL <input id="rpc-devnet" spellcheck="false"></label>
-          <label>Mainnet RPC URL <input id="rpc-mainnet" spellcheck="false"></label>
-          <p class="muted small">The network follows the device (switch it in the Device tab, confirmed on
-            Fuchey). Mainnet defaults to a free public RPC (the official one blocks web pages);
-            for reliable mainnet use, paste your own RPC URL (e.g. a free Helius key). Public RPCs are rate-limited.</p>
-          <button id="btn-save-settings" class="ghost small">Save</button>
+        <section id="dev-card" class="card dev-card hidden">
+          <div class="row between">
+            <h2>Developer options</h2>
+            <label class="switch"><input type="checkbox" id="dev-on"><span>Developer mode</span></label>
+          </div>
+          <p class="muted small dev-off-note">Off. Turn it on to change the network, RPC, location and USB options.</p>
+          <div class="dev-only dev-body">
+            <div class="dev-item">
+              <h3>Solana network</h3>
+              <div id="net-row" class="net-row hidden">
+                <div><div class="muted small">Fuchey is on</div><b id="net-current"></b></div>
+                <button id="btn-net" class="ghost small"></button>
+              </div>
+              <p id="net-none" class="muted small">Connect Fuchey to switch between devnet and mainnet.
+                Fuchey asks you to confirm with B1.</p>
+              <p id="net-msg" class="small hidden"></p>
+            </div>
+            <div class="dev-item settings-rpc">
+              <h3>RPC API</h3>
+              <label>Devnet RPC URL <input id="rpc-devnet" spellcheck="false"></label>
+              <label>Mainnet RPC URL <input id="rpc-mainnet" spellcheck="false"></label>
+              <p class="muted small">The app follows Fuchey's network. Mainnet defaults to a free public RPC
+                (the official one blocks web pages); for reliable mainnet use, paste your own RPC URL
+                (e.g. a free Helius key). Public RPCs are rate-limited.</p>
+              <button id="btn-save-settings" class="ghost small">Save</button>
+            </div>
+            <div class="dev-item">
+              <h3>Location service</h3>
+              <label class="check"><input type="checkbox" id="dev-loc"> Let the app use this computer's location</label>
+              <p class="muted small">Adds "Use this computer's location" to the Weather card in the Device tab.
+                The coordinates go only to Fuchey.</p>
+            </div>
+            <div class="dev-item">
+              <h3>USB cable</h3>
+              <label class="check"><input type="checkbox" id="dev-usb"> Allow connecting with the USB cable</label>
+              <p class="muted small">Adds "connect with the USB cable" next to Connect, and reconnects over USB
+                after a reload. Bluetooth stays the normal way to connect.</p>
+            </div>
+            <div class="dev-item">
+              <h3>Reset</h3>
+              <div id="reset-box" class="hidden">
+                <div class="row wrap">
+                  <button id="btn-erase-wallet" class="ghost small danger" type="button">Erase wallet</button>
+                  <button id="btn-factory-reset" class="ghost small danger" type="button">Factory reset</button>
+                </div>
+                <p class="muted small">Erase wallet deletes the key from Fuchey. Factory reset also clears Wi-Fi,
+                  weather, settings, Bluetooth pairings and wardrobe items. Fuchey asks you to <b>hold B1 for
+                  3 seconds</b>, then restarts. Without your recovery words, the money in the wallet is lost.</p>
+              </div>
+              <p id="reset-none" class="muted small">Connect Fuchey to erase or reset it.</p>
+              <p id="reset-msg" class="small hidden"></p>
+            </div>
+            <div class="dev-item">
+              <h3>Characters</h3>
+              <label class="check"><input type="checkbox" id="dev-all-chars"> Show every character</label>
+              <p class="muted small">For testing: the Wardrobe offers every marketplace character Fuchey has art
+                for, even ones your wallets don't own (marked "dev").</p>
+            </div>
+          </div>
         </section>
-        <section class="card">
-          <h2>Developer</h2>
-          <label class="check"><input type="checkbox" id="dev-all-chars"> Show every character</label>
-          <p class="muted small">For testing: the Wardrobe offers every marketplace character Fuchey has art
-            for, even ones your wallets don't own (marked "dev").</p>
+        <section class="card about-card">
+          <h2>About</h2>
+          <p class="muted small">Fuchey companion — talks to your Fuchey over Bluetooth. Every
+            signature, network switch and new wallet is approved on the device itself.</p>
+          <button id="about-version" class="about-version" type="button">Version 1.0 (build 2026.11)</button>
         </section>
-        <details class="card log">
+        <details class="card log" open>
           <summary>Device log</summary>
           <pre id="log"></pre>
         </details>
-        <section class="card">
-          <h2>About</h2>
-          <p class="muted small">Fuchey companion — talks to your Fuchey over USB (Web Serial). Every
-            signature, network switch and new wallet is approved on the device itself.</p>
-        </section>
       </div>
     </main>
 
     <!-- ── Bottom tabs ────────────────────────────────────── -->
     <nav class="tabbar" aria-label="Sections">
+      <div class="side-brand">
+        <img class="mark" src="img/fuchey-logo.png" alt="">
+        <span class="brand-name">Fuchey</span>
+      </div>
       <button class="tab active" data-tab="wallet">
         <svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M4 6a3 3 0 0 1 3-3h11v3h1a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H7a3 3 0 0 1-3-3V6Zm3-1a1 1 0 0 0 0 2h9V5H7Zm-1 3.8V18a1 1 0 0 0 1 1h12V8H7a3 3 0 0 1-1-.2ZM15 12h3v3h-3v-3Z"/></svg>
         Wallet
@@ -293,6 +346,7 @@
         <svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8Zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm-1.7-8h3.4l.5 2.6 1.6.9 2.5-.9 1.7 2.9-2 1.8v1.8l2 1.8-1.7 2.9-2.5-.9-1.6.9-.5 2.6h-3.4l-.5-2.6-1.6-.9-2.5.9-1.7-2.9 2-1.8V9.4l-2-1.8 1.7-2.9 2.5.9 1.6-.9.5-2.6Z"/></svg>
         Settings
       </button>
+      <p class="side-foot">Every signature is approved on the device.</p>
     </nav>
   </div>
 

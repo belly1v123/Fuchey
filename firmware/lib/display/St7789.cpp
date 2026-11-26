@@ -9,6 +9,7 @@
 #include "../config/Config.hpp"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
+#include "esp_memory_utils.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <driver/gpio.h>
@@ -185,7 +186,9 @@ bool St7789::init() {
     cmd(0x29);                                 // DISPON
     vTaskDelay(pdMS_TO_TICKS(80));
 
-    m_fb = static_cast<uint16_t*>(heap_caps_malloc(
+    // 64-byte aligned so SPI DMA can read the PSRAM framebuffer directly
+    // (SPI_TRANS_DMA_USE_PSRAM in push_pixels) with no internal-RAM copy.
+    m_fb = static_cast<uint16_t*>(heap_caps_aligned_alloc(64,
         static_cast<size_t>(DisplayConfig::WIDTH) * DisplayConfig::HEIGHT * sizeof(uint16_t),
         MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA));
     if (!m_fb) {
@@ -250,6 +253,12 @@ void St7789::push_pixels(const uint8_t* data, size_t bytes) {
     spi_transaction_t t{};
     t.length    = static_cast<int>(bytes * 8);
     t.tx_buffer = data;
+    // Framebuffer lives in PSRAM. Without this flag the SPI driver copies
+    // every band into a temporary *internal* DMA buffer (up to 28.8 KB);
+    // with Bluetooth on there isn't that much internal RAM left ("Failed to
+    // allocate priv TX buffer"). With it, DMA reads PSRAM directly (any
+    // unaligned remainder is staged in PSRAM, not internal RAM).
+    if (esp_ptr_external_ram(data)) t.flags |= SPI_TRANS_DMA_USE_PSRAM;
     spi_device_transmit(static_cast<spi_device_handle_t>(m_spi), &t);
 }
 

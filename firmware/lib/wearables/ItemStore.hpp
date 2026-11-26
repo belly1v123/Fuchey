@@ -80,6 +80,10 @@ public:
     // Partition usage in bytes (0/0 when not mounted).
     void usage(size_t& used, size_t& total);
 
+    // Factory reset: erase every item and character pack (the partition is
+    // formatted). Only used right before a restart.
+    bool format_all();
+
     static constexpr const char* BASE  = "/fs";
     static constexpr const char* ITEMS_DIR = "/fs/items";
     static constexpr const char* PACKS_DIR = "/fs/chars";
