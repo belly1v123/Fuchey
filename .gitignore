@@ -16,3 +16,7 @@ Assets/
 
 # Companion marketplace config (copy companion/config.example.js)
 companion/config.local.js
+
+# Local scratch and Claude Code worktrees
+.claude/
+_tmp/

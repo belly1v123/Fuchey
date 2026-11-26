@@ -6,3 +6,6 @@
 .vscode/launch.json
 .vscode/ipch
 build.log
+
+# Downloaded by the ESP-IDF component manager from dependencies.lock
+managed_components/
